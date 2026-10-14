@@ -1,0 +1,25 @@
+# PyTorch'u bu dosyadan ÖNCE ayrı kurun (bkz. kurulum adımları).
+
+# Veritabanı bağlantıları
+psycopg[binary]
+pgvector
+qdrant-client
+
+# Vektör üretimi (CLIP ve BiomedCLIP)
+open_clip_torch
+transformers
+huggingface_hub
+pillow
+
+# Veri işleme ve kıyaslama
+numpy
+pandas
+pyarrow
+matplotlib
+tqdm
+
+# Arayüz ve yardımcılar
+streamlit
+bcrypt
+openpyxl
+python-dotenv

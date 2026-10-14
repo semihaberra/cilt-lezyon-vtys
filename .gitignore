@@ -1,0 +1,12 @@
+# Veri seti ve üretilen vektörler depoya girmez (çok büyük, lisans gereği paylaşılamaz)
+veri/
+*.npy
+*.parquet
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Gizli bilgiler (şifreler, erişim anahtarları)
+.env

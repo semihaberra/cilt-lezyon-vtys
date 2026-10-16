@@ -1,0 +1,18 @@
+CREATE INDEX IF NOT EXISTS idx_goruntu_yas
+ON goruntu (yaklasik_yas);
+
+CREATE INDEX IF NOT EXISTS idx_kaynak_hasta_cinsiyet
+ON kaynak_hasta (cinsiyet);
+
+CREATE INDEX IF NOT EXISTS idx_lezyon_bolge
+ON lezyon (bolge_id);
+
+CREATE INDEX IF NOT EXISTS idx_lezyon_teshis
+ON lezyon (teshis_id);
+
+CREATE INDEX IF NOT EXISTS idx_lezyon_bolge_teshis
+ON lezyon (bolge_id, teshis_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_aktif_paylasim
+ON paylasim (sorgu_id, hasta_id)
+WHERE aktif_mi = TRUE;

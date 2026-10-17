@@ -26,3 +26,4 @@
 - **Teşhis eşleştirmesi:** HAM10000'deki "bkl" (iyi huylu keratoz benzeri lezyon) seboreik keratoz, solar lentigo ve likenoid keratozu birlikte kapsadığı için ISIC'teki tek bir teşhisle birleştirilmedi; ayrı teşhis olarak tutuldu.
 - **Bölge eşleştirmesi:** HAM10000'in ayrıntılı bölgeleri ISIC'in genel bölgelerine eşlendi (örneğin sırt, karın, göğüs → gövde; ayak → alt ekstremite). Orijinal değer `bolge_orijinal` sütununda saklanır.
 - **Boş değerler:** Bilinmeyen yaş, cinsiyet, bölge ve HAM10000'deki hasta kimliği boş (NULL) bırakıldı; arayüzde "bilinmiyor" olarak gösterilir.
+- **Yaş:** Her iki veri setinde yaşlar 5 yıllık aralıklara yuvarlanmıştır (0, 5, 10, ...). HAM10000'de yaşı 0 olan 39 görüntü 0–4 yaş grubu olarak kabul edildi: Görüntülerin hepsi iyi huylu ve çoğu nevüs ya da vasküler lezyon, yani çocuklukta beklenen teşhisler. Değer değiştirilmedi.

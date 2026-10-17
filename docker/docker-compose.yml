@@ -1,36 +1,26 @@
-# Cilt Lezyonu Benzer Vaka Arama - veritabanı servisleri
-# Başlatma:  docker compose up -d
-# Durdurma:  docker compose stop
-# Kıyaslama testlerinde yalnızca test edilen servisi çalıştırın:
-#   docker compose up -d postgres   veya   docker compose up -d qdrant
-
 services:
   postgres:
-    image: pgvector/pgvector:pg17          # PostgreSQL 17 + pgvector hazır kurulu
+    image: pgvector/pgvector:pg17
     container_name: vtys_postgres
     environment:
-      POSTGRES_USER: vtys
-      POSTGRES_PASSWORD: vtys_sifre        # kendi şifrenizle değiştirin
-      POSTGRES_DB: cilt_lezyon
+      POSTGRES_PASSWORD: ${PG_SIFRE}
+      POSTGRES_DB: vtys
     ports:
-      - "5433:5432"                        # bilgisayarda kurulu bir PostgreSQL ile çakışmasın diye 5433
+      - "5433:5432"
     volumes:
-      - pg_data:/var/lib/postgresql/data
-    shm_size: 1g                           # paralel HNSW indeks oluşturma için paylaşımlı bellek
-    cpus: 4.0                              # NFR-33: iki servis için aynı sınırlar
-    mem_limit: 8g                          # bilgisayarınızda 16 GB'tan az RAM varsa 4g yapın
+      - pgdata:/var/lib/postgresql/data
 
   qdrant:
-    image: qdrant/qdrant:latest            # ilk indirmeden sonra sürümü sabitleyin (ör. qdrant/qdrant:v1.x.y)
+    image: qdrant/qdrant:v1.19.2
     container_name: vtys_qdrant
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_ANAHTAR}
+      QDRANT__SERVICE__READ_ONLY_API_KEY: ${QDRANT_OKUMA_ANAHTARI}
     ports:
-      - "6333:6333"                        # HTTP arayüzü ve web paneli: http://localhost:6333/dashboard
-      - "6334:6334"                        # gRPC
+      - "6333:6333"
     volumes:
-      - qdrant_data:/qdrant/storage
-    cpus: 4.0
-    mem_limit: 8g
+      - qdrantdata:/qdrant/storage
 
 volumes:
-  pg_data:
-  qdrant_data:
+  pgdata:
+  qdrantdata:

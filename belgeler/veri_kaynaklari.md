@@ -19,3 +19,10 @@
 - Proje akademik ve ticari olmayan bir ders projesidir.
 - Kaynaklar raporda ve bu dosyada gösterilir.
 - Veri dosyaları depoya konmaz (`.gitignore`: `veri/`, `*.npy`, `*.parquet`) ve ekip dışında paylaşılmaz (NFR-07).
+
+## Veri hazırlama kararları
+- **Kopya görüntüler:** ISIC'in kopya listesindeki 425 çiftin her birinde ikinci görüntü kopya olarak işaretlendi (`kopya_mi`, `kopya_asil_id`). Kopyalar silinmedi ve kaynak değerleri değiştirilmedi; benzer vaka aramasında ve değerlendirmede kullanılmaz. Aramada kullanılan görüntü sayısı 42.716'dır. 8 çiftte aynı görüntü farklı lezyon kimlikleriyle, bir çiftte de (ISIC_2138357 / ISIC_5097912) farklı bölgelerle kayıtlıdır. Bu tutarsızlıklar kaynak veriden gelir ve doğrulama raporunda listelenmiştir.
+- **Kötü huylu teşhisler (HAM10000):** mel (melanom), bcc (bazal hücreli karsinom) ve akiec kötü huylu sayıldı. akiec grubu, kansere dönüşebilen aktinik keratoz ile erken evre bir deri kanseri olan intraepitelyal karsinomu birlikte içerir; literatürde bu grup genellikle kötü huylu sınıfta değerlendirilir.
+- **Teşhis eşleştirmesi:** HAM10000'deki "bkl" (iyi huylu keratoz benzeri lezyon) seboreik keratoz, solar lentigo ve likenoid keratozu birlikte kapsadığı için ISIC'teki tek bir teşhisle birleştirilmedi; ayrı teşhis olarak tutuldu.
+- **Bölge eşleştirmesi:** HAM10000'in ayrıntılı bölgeleri ISIC'in genel bölgelerine eşlendi (örneğin sırt, karın, göğüs → gövde; ayak → alt ekstremite). Orijinal değer `bolge_orijinal` sütununda saklanır.
+- **Boş değerler:** Bilinmeyen yaş, cinsiyet, bölge ve HAM10000'deki hasta kimliği boş (NULL) bırakıldı; arayüzde "bilinmiyor" olarak gösterilir.

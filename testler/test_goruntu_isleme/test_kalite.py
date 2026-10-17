@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from goruntu_isleme.kalite import denetle, GoruntuHatasi
+from goruntu_isleme.kalite import denetle, GoruntuHatasi, laplace_varyansi
 
 
 def kodla(dizi, bicim="JPEG"):
@@ -65,3 +65,7 @@ def test_buyuk_dosya_reddedilir():
 def test_desteklenmeyen_bicim_reddedilir(dokulu):
     with pytest.raises(GoruntuHatasi, match="JPG ve PNG"):
         denetle(kodla(dokulu, "GIF"))
+
+def test_kucuk_goruntu_buyutulmeden_olculur(dokulu):
+    gri = cv2.cvtColor(dokulu[:300, :300], cv2.COLOR_RGB2GRAY)
+    assert laplace_varyansi(gri) == pytest.approx(cv2.Laplacian(gri, cv2.CV_64F).var())

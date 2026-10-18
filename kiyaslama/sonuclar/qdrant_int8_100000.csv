@@ -1,0 +1,10 @@
+sistem,veri,n,ef_search,tekrar,recall_at_10,ort_ms,p95_ms,sorgu_sn
+qdrant_int8,rastgele_yer_tutucu,100000,16,1,0.3875,14.19,31.18,70.5
+qdrant_int8,rastgele_yer_tutucu,100000,16,2,0.3875,14.92,32.02,67.0
+qdrant_int8,rastgele_yer_tutucu,100000,16,3,0.3875,14.63,31.69,68.4
+qdrant_int8,rastgele_yer_tutucu,100000,40,1,0.5401,14.99,31.88,66.7
+qdrant_int8,rastgele_yer_tutucu,100000,40,2,0.5401,15.04,31.96,66.5
+qdrant_int8,rastgele_yer_tutucu,100000,40,3,0.5401,14.87,31.7,67.3
+qdrant_int8,rastgele_yer_tutucu,100000,128,1,0.7519,15.68,31.95,63.8
+qdrant_int8,rastgele_yer_tutucu,100000,128,2,0.7519,16.27,32.07,61.5
+qdrant_int8,rastgele_yer_tutucu,100000,128,3,0.7519,15.67,32.01,63.8

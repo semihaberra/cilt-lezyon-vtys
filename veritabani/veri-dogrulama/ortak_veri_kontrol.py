@@ -3,14 +3,20 @@ import pandas as pd
 from pathlib import Path
 
 dosya_yolu = Path("veri/ust_veri.parquet")
+kopya_yolu = Path("veri/ISIC_2020_Training_Duplicates.csv")
 rapor_yolu = Path("veri/dogrulama_raporu.csv")
 
 if not dosya_yolu.is_file():
     print("HATA: ust_veri.parquet bulunamadi!")
     raise SystemExit
 
+if not kopya_yolu.is_file():
+    print("HATA: Kopya goruntu listesi bulunamadi!")
+    raise SystemExit
+
 try:
     veri = pd.read_parquet(dosya_yolu)
+    kopyalar = pd.read_csv(kopya_yolu, dtype="string")
 except Exception as hata:
     print("Dosya okunamadi:", hata)
     raise SystemExit
@@ -27,7 +33,10 @@ gerekli_sutunlar = [
     "bolge_kod",
     "teshis_kod",
     "dosya_yolu",
-    "dosya_var"
+    "dosya_var",
+    "kotu_huylu",
+    "kopya_mi",
+    "kopya_asil_id"
 ]
 
 eksik_sutunlar = [
@@ -243,6 +252,109 @@ sorun_ekle(
     "HATA"
 )
 
+
+kopya_sutunlari = ["image_name_1", "image_name_2"]
+
+if any(sutun not in kopyalar.columns for sutun in kopya_sutunlari):
+    print("HATA: Kopya listesinin sutunlari eksik!")
+    raise SystemExit
+
+kayitlar = veri.drop_duplicates(
+    subset="goruntu_id"
+).set_index("goruntu_id")
+
+kopya_alanlari = [
+    "lezyon_id",
+    "hasta_id",
+    "teshis_kod",
+    "bolge_kod",
+    "yas",
+    "cinsiyet_kod",
+    "kotu_huylu"
+]
+
+kopya_alan_sayilari = {
+    alan: 0 for alan in kopya_alanlari
+}
+
+celiskili_ciftler = set()
+eksik_kopya_cifti = 0
+
+for sira, satir in kopyalar.iterrows():
+
+    gid1 = str(satir["image_name_1"]).strip()
+    gid2 = str(satir["image_name_2"]).strip()
+
+    if gid1 not in kayitlar.index or gid2 not in kayitlar.index:
+        eksik_kopya_cifti += 1
+
+        rapor.append({
+            "kayit_no": "",
+            "veri_seti": "isic2020",
+            "goruntu_id": f"{gid1} / {gid2}",
+            "lezyon_id": "",
+            "alan": "goruntu_id",
+            "sorun": "Kopya listesindeki goruntu ortak veride bulunamadi",
+            "tur": "HATA"
+        })
+        continue
+
+    asil_kopya_mi = kayitlar.at[gid1, "kopya_mi"]
+    kopya_mi = kayitlar.at[gid2, "kopya_mi"]
+    kopya_asil_id = kayitlar.at[gid2, "kopya_asil_id"]
+
+    if (
+        pd.isna(asil_kopya_mi)
+        or asil_kopya_mi != False
+        or pd.isna(kopya_mi)
+        or kopya_mi != True
+        or pd.isna(kopya_asil_id)
+        or str(kopya_asil_id).strip() != gid1
+    ):
+        rapor.append({
+            "kayit_no": "",
+            "veri_seti": "isic2020",
+            "goruntu_id": gid2,
+            "lezyon_id": kayitlar.at[gid2, "lezyon_id"],
+            "alan": "kopya_mi / kopya_asil_id",
+            "sorun": f"Kopya isaretlemesi veya asil goruntu eslesmesi hatali: {gid1} / {gid2}",
+            "tur": "HATA"
+        })
+
+    for alan in kopya_alanlari:
+
+        deger1 = kayitlar.at[gid1, alan]
+        deger2 = kayitlar.at[gid2, alan]
+
+        ayni = (
+            (pd.isna(deger1) and pd.isna(deger2))
+            or
+            (
+                pd.notna(deger1)
+                and pd.notna(deger2)
+                and deger1 == deger2
+            )
+        )
+
+        if not ayni:
+
+            celiskili_ciftler.add(sira)
+            kopya_alan_sayilari[alan] += 1
+
+            rapor.append({
+                "kayit_no": "",
+                "veri_seti": "isic2020",
+                "goruntu_id": gid1,
+                "lezyon_id": kayitlar.at[gid1, "lezyon_id"],
+                "alan": alan,
+                "sorun": (
+                    f"Kopya cifti {gid1} / {gid2}: "
+                    f"{alan} degerleri farkli "
+                    f"({deger1} / {deger2})"
+                ),
+                "tur": "HATA"
+            })
+
 sutunlar = [
     "kayit_no",
     "veri_seti",
@@ -258,7 +370,113 @@ rapor_df = pd.DataFrame(
     columns=sutunlar
 )
 
-rapor_df.to_csv(
+ozet_satirlari = []
+
+for alan, aciklama in [
+    ("hasta_id", "Ayni lezyonda farkli hasta kimligi"),
+    ("teshis_kod", "Ayni lezyonda farkli teshis"),
+    ("bolge_kod", "Ayni lezyonda farkli anatomik bolge")
+]:
+    sayi = rapor_df.loc[
+        rapor_df["sorun"] == aciklama, "lezyon_id"
+    ].nunique()
+
+    ozet_satirlari.append({
+        "kayit_no": "",
+        "veri_seti": "genel",
+        "goruntu_id": "",
+        "lezyon_id": "",
+        "alan": alan,
+        "sorun": f"DBR-45 kontrol sonucu: {aciklama} - {sayi} celiskili lezyon",
+        "tur": "BILGI"
+    })
+
+sifir_yas = int(
+    ((kaynak == "ham10000") & yas.eq(0)).sum()
+)
+
+ozet_satirlari.append({
+    "kayit_no": "",
+    "veri_seti": "ham10000",
+    "goruntu_id": "",
+    "lezyon_id": "",
+    "alan": "yas",
+    "sorun": f"Yasi 0 olan goruntu sayisi: {sifir_yas}",
+    "tur": "BILGI"
+})
+
+
+for alan, aciklama, sayi in [
+    (
+        "goruntu_id",
+        "Resmi ISIC kopya cifti",
+        len(kopyalar)
+    ),
+    (
+        "lezyon_id",
+        "Kopya ciftlerinde farkli lezyon kimligi",
+        kopya_alan_sayilari["lezyon_id"]
+    ),
+    (
+        "bolge_kod",
+        "Kopya ciftlerinde farkli anatomik bolge",
+        kopya_alan_sayilari["bolge_kod"]
+    )
+]:
+    ozet_satirlari.append({
+        "kayit_no": "",
+        "veri_seti": "isic2020",
+        "goruntu_id": "",
+        "lezyon_id": "",
+        "alan": alan,
+        "sorun": f"{aciklama}: {sayi}",
+        "tur": "BILGI"
+    })
+
+kaydedilecek_rapor = pd.concat(
+    [
+        rapor_df,
+        pd.DataFrame(ozet_satirlari, columns=sutunlar)
+    ],
+    ignore_index=True
+)
+
+
+kaydedilecek_rapor["cozum"] = ""
+
+kopya_sorunlari = kaydedilecek_rapor["sorun"].str.startswith(
+    "Kopya cifti ", na=False
+)
+
+kaydedilecek_rapor.loc[kopya_sorunlari, "cozum"] = (
+    "Kaynak metadata degistirilmedi. "
+    "Kopya goruntu isaretlendi ve arama ile degerlendirme disinda tutulacak."
+)
+
+eksik_bilgi = (
+    (kaydedilecek_rapor["tur"] == "UYARI")
+    & kaydedilecek_rapor["sorun"].str.contains("eksik", case=False, na=False)
+)
+
+kaydedilecek_rapor.loc[eksik_bilgi, "cozum"] = (
+    "Kaynakta eksik bilgi; veritabaninda NULL olarak korunacak."
+)
+
+kaydedilecek_rapor.loc[
+    kaydedilecek_rapor["tur"] == "BILGI", "cozum"
+] = "Kontrol sonucu bilgilendirme amaclidir."
+
+diger_hatalar = (
+    (kaydedilecek_rapor["tur"] == "HATA")
+    & ~kopya_sorunlari
+)
+
+kaydedilecek_rapor.loc[diger_hatalar, "cozum"] = (
+    "Veri sorumlusu tarafindan incelenmeli."
+)
+
+
+kaydedilecek_rapor.to_csv(
     rapor_yolu,
     index=False,
     encoding="utf-8-sig",
@@ -284,5 +502,47 @@ print(rapor_df["goruntu_id"].nunique())
 
 print("\n--- RAPOR KAYDEDILDI ---")
 print(rapor_yolu.resolve())
+
+
+print("\n--- RESMI ISIC KOPYA KONTROLU ---")
+
+print("Toplam kopya cifti:", len(kopyalar))
+
+print("Ortak veride bulunamayan cift:", eksik_kopya_cifti)
+
+print(
+    "Farkli lezyon kimligi:",
+    kopya_alan_sayilari["lezyon_id"]
+)
+
+print(
+    "Farkli anatomik bolge:",
+    kopya_alan_sayilari["bolge_kod"]
+)
+
+print(
+    "Celiskili kopya cifti:",
+    len(celiskili_ciftler)
+)
+
+
+
+
+print("\n--- LEZYON CELISKI KONTROLU (DBR-45) ---")
+
+for sorun in [
+    "Ayni lezyonda farkli hasta kimligi",
+    "Ayni lezyonda farkli teshis",
+    "Ayni lezyonda farkli anatomik bolge"
+]:
+    sayi = rapor_df.loc[
+        rapor_df["sorun"] == sorun, "lezyon_id"
+    ].nunique()
+
+    print(sorun, ":", sayi)
+
+print("\nHAM10000 yas 0 kayit sayisi:",
+      ((kaynak == "ham10000") & yas.eq(0)).sum())
+
 
 print("\n--- KONTROL TAMAMLANDI ---")

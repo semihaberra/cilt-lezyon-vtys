@@ -30,7 +30,7 @@ def payload_hazirla(satir):
     p = {k: temiz(v) for k, v in satir.items()}
     if p.get("yas") is not None:
         p["yas"] = int(p["yas"])
-    for k in ("kotu_huylu", "dosya_var"):
+    for k in ("kotu_huylu", "dosya_var", "kopya_mi"):
         if p.get(k) is not None:
             p[k] = bool(p[k])
     return p
@@ -73,7 +73,8 @@ try:
                       ("lezyon_id", m.PayloadSchemaType.KEYWORD),
                       ("hasta_id", m.PayloadSchemaType.KEYWORD),
                       ("kotu_huylu", m.PayloadSchemaType.BOOL),
-                      ("veri_seti", m.PayloadSchemaType.KEYWORD)]:
+                      ("veri_seti", m.PayloadSchemaType.KEYWORD),
+                      ("kopya_mi", m.PayloadSchemaType.BOOL)]:
         c.create_payload_index(AD, field_name=alan, field_schema=tur)
 
     # 3. Yukle

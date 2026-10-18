@@ -12,6 +12,7 @@ class QdrantDeposu(VakaDeposu):
         self.c = QdrantClient(url="http://localhost:6333",
                               api_key=os.getenv("QDRANT_ANAHTAR"))
         self.koleksiyon = koleksiyon
+        self.kopyalari_dahil = False   # DBR-45: kopya goruntuler aramada kullanilmaz
 
     def _filtre(self, f: Filtre) -> m.Filter:
         must, must_not = [], []
@@ -33,6 +34,9 @@ class QdrantDeposu(VakaDeposu):
         if f.haric_hasta:
             must_not.append(m.FieldCondition(
                 key="hasta_id", match=m.MatchValue(value=f.haric_hasta)))
+        if not self.kopyalari_dahil:
+            must_not.append(m.FieldCondition(
+                key="kopya_mi", match=m.MatchValue(value=True)))
         return m.Filter(must=must or None, must_not=must_not or None)
 
     def _sonuc(self, p) -> Sonuc:
@@ -40,8 +44,8 @@ class QdrantDeposu(VakaDeposu):
         return Sonuc(goruntu_id=d["goruntu_id"], lezyon_id=d["lezyon_id"],
                      benzerlik=p.score, teshis=d["teshis"],
                      kotu_huylu=d["kotu_huylu"], yas=d.get("yas"),
-                     cinsiyet=d.get("cinsiyet"), bolge=d.get("bolge"))
-
+                     cinsiyet=d.get("cinsiyet"), bolge=d.get("bolge"),
+                     dosya_yolu=d.get("dosya_yolu"))
     def ara(self, vektor, model: str, k: int, filtre: Filtre) -> list[Sonuc]:
         r = self.c.query_points(
             self.koleksiyon, query=[float(x) for x in vektor], using=model,

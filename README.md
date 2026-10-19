@@ -44,13 +44,12 @@ Gereksinim: Docker Desktop kurulu ve açık olmalı (sol altta "Engine running")
 
 
 
-| Servis | İmaj | Port |
+| Servis | İmaj | Port | Kaynak sınırı |
+|---|---|---|---|
+| PostgreSQL + pgvector | pgvector/pgvector:pg17 | 5433 | 4 CPU, 3 GB |
+| Qdrant | qdrant/qdrant:v1.19.2 | 6333 | 4 CPU, 3 GB |
 
-|---|---|---|
-
-| PostgreSQL + pgvector | pgvector/pgvector:pg17 | 5433 |
-
-| Qdrant | qdrant/qdrant:v1.19.2 | 6333 |
+Kıyaslama testleri iki sistem için aynı Docker sınırlarıyla çalıştırılır (NFR-33). Sınır değişirse kıyaslama raporuna yazılır.
 
 
 

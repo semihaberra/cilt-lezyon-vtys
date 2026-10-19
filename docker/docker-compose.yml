@@ -9,6 +9,11 @@ services:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 3g
 
   qdrant:
     image: qdrant/qdrant:v1.19.2
@@ -20,6 +25,11 @@ services:
       - "6333:6333"
     volumes:
       - qdrantdata:/qdrant/storage
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 3g
 
 volumes:
   pgdata:

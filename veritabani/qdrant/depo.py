@@ -3,13 +3,14 @@ import os
 from dotenv import load_dotenv
 from qdrant_client import QdrantClient, models as m
 from veritabani.depo import VakaDeposu, Filtre, Sonuc
+from veritabani.qdrant.hata import korumali
 
 load_dotenv()
 
 
 class QdrantDeposu(VakaDeposu):
     def __init__(self, koleksiyon="vakalar"):
-        self.c = QdrantClient(url="http://localhost:6333",
+        self.c = QdrantClient(url="http://127.0.0.1:6333",
                               api_key=os.getenv("QDRANT_ANAHTAR"))
         self.koleksiyon = koleksiyon
         self.kopyalari_dahil = False   # DBR-45: kopya goruntuler aramada kullanilmaz
@@ -46,6 +47,7 @@ class QdrantDeposu(VakaDeposu):
                      kotu_huylu=d["kotu_huylu"], yas=d.get("yas"),
                      cinsiyet=d.get("cinsiyet"), bolge=d.get("bolge"),
                      dosya_yolu=d.get("dosya_yolu"))
+    @korumali
     def ara(self, vektor, model: str, k: int, filtre: Filtre) -> list[Sonuc]:
         r = self.c.query_points(
             self.koleksiyon, query=[float(x) for x in vektor], using=model,
@@ -54,6 +56,7 @@ class QdrantDeposu(VakaDeposu):
             with_payload=True)
         return [self._sonuc(p) for p in r.points]
 
+    @korumali
     def gruplu_ara(self, vektor, model: str, k: int, filtre: Filtre) -> list[Sonuc]:
         # DBR-93: lezyon basina tek sonuc
         r = self.c.query_points_groups(
@@ -66,5 +69,6 @@ class QdrantDeposu(VakaDeposu):
     def toplu_yukle(self, kayitlar) -> int:
         raise NotImplementedError("Sonra yazilacak (DBR-100)")
 
+    @korumali
     def say(self) -> int:
         return self.c.count(self.koleksiyon, exact=True).count

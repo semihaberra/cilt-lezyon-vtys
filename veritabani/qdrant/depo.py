@@ -10,7 +10,7 @@ load_dotenv()
 
 class QdrantDeposu(VakaDeposu):
     def __init__(self, koleksiyon="vakalar"):
-        self.c = QdrantClient(url="http://127.0.0.1:6333",
+        self.c = QdrantClient(url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
                               api_key=os.getenv("QDRANT_ANAHTAR"))
         self.koleksiyon = koleksiyon
         self.kopyalari_dahil = False   # DBR-45: kopya goruntuler aramada kullanilmaz

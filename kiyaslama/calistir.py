@@ -1,0 +1,161 @@
+# FR-54, FR-71, NFR-26, DBR-120 - DBR-128: kiyaslama testlerini tek komutla kosar
+# Kullanim:  python kiyaslama/calistir.py             (varsayilan: 100000 vektor)
+#            python kiyaslama/calistir.py 100000 500000
+import csv
+import os
+import subprocess
+import sys
+import time
+
+import numpy as np
+from dotenv import load_dotenv
+from qdrant_client import QdrantClient, models as m
+
+load_dotenv()
+c = QdrantClient(url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
+                 api_key=os.getenv("QDRANT_ANAHTAR"), timeout=900)
+
+TOHUM = 42                  # NFR-26: sabit tohum
+DIM = 512
+N_SORGU = 1000
+K = 10
+K_DOGRU = 100
+ISINMA = 50
+TEKRAR = 3                  # NFR-33: her olcum 3 tekrar
+EF_DEGERLERI = (16, 40, 128)
+SISTEMLER = ("qdrant", "qdrant_int8")   # pgvector, Nehir'in deposu hazir olunca eklenecek
+GERCEK_DOSYA = "veri/vektorler_clip.npy"  # Semiha'nin dosyasi gelince otomatik kullanilir
+VERI = "clip" if os.path.exists(GERCEK_DOSYA) else "rastgele_yer_tutucu"
+KLASOR = "veri/kiyaslama"
+SONUC = "kiyaslama/sonuclar"
+BASLIK = ["sistem", "veri", "n", "ef_search", "tekrar", "recall_at_10",
+          "ort_ms", "p95_ms", "sorgu_sn"]
+
+
+def normalize(v):
+    return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+
+def gercek_vektorler():
+    if os.path.exists(GERCEK_DOSYA):
+        return np.load(GERCEK_DOSYA).astype("float32")
+    rng = np.random.default_rng(TOHUM)
+    return normalize(rng.standard_normal((33126, DIM), dtype=np.float32))
+
+
+def dogru_komsular(veri, sorgu, k=K_DOGRU, parca=100):
+    # Dogru sonuc kumesi: kaba kuvvet, veritabanlarindan bagimsiz (DBR-119)
+    sonuc = []
+    for i in range(0, len(sorgu), parca):
+        skor = sorgu[i:i + parca] @ veri.T          # normalize vektorde kosinus = ic carpim
+        en = np.argpartition(-skor, k, axis=1)[:, :k]
+        sira = np.argsort(-np.take_along_axis(skor, en, axis=1), axis=1)
+        sonuc.append(np.take_along_axis(en, sira, axis=1))
+    return np.vstack(sonuc)
+
+
+def veri_hazirla(n):
+    yol = f"{KLASOR}/{VERI}_{n}"
+    adlar = ("veri", "sorgu", "dogru")
+    if all(os.path.exists(f"{yol}_{a}.npy") for a in adlar):
+        return [np.load(f"{yol}_{a}.npy") for a in adlar]
+    rng = np.random.default_rng(TOHUM)
+    g = gercek_vektorler()
+
+    def sentetik(adet):
+        s = g[rng.integers(0, len(g), adet)]
+        gurultu = rng.standard_normal(s.shape, dtype=np.float32) * np.float32(0.03)
+        return normalize(s + gurultu)
+
+    veri, sorgu = sentetik(n), sentetik(N_SORGU)
+    dogru = dogru_komsular(veri, sorgu)
+    os.makedirs(KLASOR, exist_ok=True)
+    for a, v in zip(adlar, (veri, sorgu, dogru)):
+        np.save(f"{yol}_{a}.npy", v)
+    print(f"Test verisi uretildi: {n} vektor, {N_SORGU} sorgu")
+    return veri, sorgu, dogru
+
+
+def koleksiyon_hazirla(sistem, veri):
+    ad = f"kiyas_{VERI}_{len(veri)}" + ("_int8" if sistem == "qdrant_int8" else "")
+    if c.collection_exists(ad):
+        if c.count(ad, exact=True).count == len(veri):
+            return ad
+        c.delete_collection(ad)
+    kuantum = None
+    if sistem == "qdrant_int8":      # DBR-113
+        kuantum = m.ScalarQuantization(scalar=m.ScalarQuantizationConfig(
+            type=m.ScalarType.INT8, always_ram=True))
+    c.create_collection(
+        ad,
+        vectors_config=m.VectorParams(size=DIM, distance=m.Distance.COSINE),
+        hnsw_config=m.HnswConfigDiff(m=16, ef_construct=64),
+        optimizers_config=m.OptimizersConfigDiff(indexing_threshold=0),
+        quantization_config=kuantum,
+    )
+    t0 = time.perf_counter()
+    c.upload_collection(ad, vectors=veri, ids=range(len(veri)), batch_size=256)
+    c.update_collection(ad, optimizers_config=m.OptimizersConfigDiff(indexing_threshold=20000))
+    while c.get_collection(ad).status != m.CollectionStatus.GREEN:
+        time.sleep(2)
+    print(f"{ad}: yuklendi ve indekslendi ({time.perf_counter() - t0:.0f} sn)")
+    return ad
+
+
+def olc(ad, ef, sorgu, dogru, sistem):
+    ayar = m.SearchParams(hnsw_ef=ef)
+    if sistem == "qdrant_int8":
+        ayar = m.SearchParams(hnsw_ef=ef,
+                              quantization=m.QuantizationSearchParams(rescore=True))
+    for q in sorgu[:ISINMA]:                          # isinma (sicak olcum)
+        c.query_points(ad, query=q.tolist(), limit=K, search_params=ayar)
+    sureler, recaller = [], []
+    for q, dg in zip(sorgu, dogru):
+        t0 = time.perf_counter()
+        r = c.query_points(ad, query=q.tolist(), limit=K, search_params=ayar)
+        sureler.append((time.perf_counter() - t0) * 1000)
+        recaller.append(len({p.id for p in r.points} & set(dg[:K].tolist())) / K)
+    sureler = np.array(sureler)
+    return (float(np.mean(recaller)), float(sureler.mean()),
+            float(np.percentile(sureler, 95)), float(1000 / sureler.mean()))
+
+
+def biten_olcumler(yol):
+    if not os.path.exists(yol):
+        return set()
+    with open(yol, encoding="utf-8") as f:
+        return {(r["sistem"], int(r["ef_search"]), int(r["tekrar"]))
+                for r in csv.DictReader(f)}
+
+
+def calistir(n):
+    veri, sorgu, dogru = veri_hazirla(n)
+    os.makedirs(SONUC, exist_ok=True)
+    yol = f"{SONUC}/kiyaslama_{VERI}_{n}.csv"
+    biten = biten_olcumler(yol)                       # kaldigi yerden devam
+    yeni = not os.path.exists(yol)
+    with open(yol, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if yeni:
+            w.writerow(BASLIK)
+        for sistem in SISTEMLER:
+            ad = None
+            for ef in EF_DEGERLERI:
+                for t in range(1, TEKRAR + 1):
+                    if (sistem, ef, t) in biten:
+                        continue
+                    if ad is None:
+                        ad = koleksiyon_hazirla(sistem, veri)
+                    rec, ort, p95, qps = olc(ad, ef, sorgu, dogru, sistem)
+                    w.writerow([sistem, VERI, n, ef, t, round(rec, 4),
+                                round(ort, 2), round(p95, 2), round(qps, 1)])
+                    f.flush()                         # her olcum hemen diske yazilir
+                    print(f"{sistem:12s} ef={ef:4d} tekrar={t}  recall={rec:.3f}  "
+                          f"ort={ort:.1f} ms  p95={p95:.1f} ms  sorgu/sn={qps:.0f}")
+    print("CSV:", os.path.abspath(yol))
+
+
+if __name__ == "__main__":
+    for n in sys.argv[1:] or ["100000"]:
+        calistir(int(n))
+    subprocess.run([sys.executable, "kiyaslama/grafik.py"], check=False)

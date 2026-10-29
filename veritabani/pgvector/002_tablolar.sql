@@ -55,7 +55,7 @@ CREATE TABLE indeks_testi (
 CREATE TABLE lezyon (
     lezyon_id VARCHAR(255) PRIMARY KEY,
     kotu_huylu BOOLEAN NOT NULL,
-    hasta_id VARCHAR(255) NOT NULL,
+    hasta_id VARCHAR(255),
     teshis_id VARCHAR(255) NOT NULL,
     bolge_id VARCHAR(255),
 
@@ -73,12 +73,32 @@ CREATE TABLE goruntu (
     goruntu_id VARCHAR(255) PRIMARY KEY,
     yaklasik_yas NUMERIC(5,1),
     dosya_yolu TEXT NOT NULL,
+    veri_seti VARCHAR(20) NOT NULL,
+    cinsiyet_kod VARCHAR(20),
     genislik INTEGER,
     yukseklik INTEGER,
     lezyon_id VARCHAR(255) NOT NULL,
 
+    kopya_mi BOOLEAN NOT NULL DEFAULT FALSE,
+    kopya_asil_id VARCHAR(255),
+
     FOREIGN KEY (lezyon_id)
-        REFERENCES lezyon(lezyon_id)
+        REFERENCES lezyon(lezyon_id),
+
+    FOREIGN KEY (kopya_asil_id)
+        REFERENCES goruntu(goruntu_id)
+        DEFERRABLE INITIALLY DEFERRED,
+
+    CONSTRAINT chk_kopya_eslesmesi CHECK (
+        (kopya_mi = TRUE AND kopya_asil_id IS NOT NULL)
+        OR
+        (kopya_mi = FALSE AND kopya_asil_id IS NULL)
+    ),
+
+    CONSTRAINT chk_kopya_kendisi_degil CHECK (
+        kopya_asil_id IS NULL
+        OR kopya_asil_id <> goruntu_id
+    )
 );
 
 CREATE TABLE goruntu_vektoru (

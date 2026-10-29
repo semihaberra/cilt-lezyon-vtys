@@ -23,7 +23,8 @@ WITH yas_verileri AS (
         END AS yas_grubu,
         l.kotu_huylu
     FROM goruntu g
-    JOIN lezyon l ON g.lezyon_id = l.lezyon_id  
+    JOIN lezyon l ON g.lezyon_id = l.lezyon_id
+    WHERE g.kopya_mi = FALSE  
 )
 SELECT
     yas_grubu,
@@ -62,23 +63,30 @@ WHERE sira <= 3;
 CREATE OR REPLACE VIEW v_cok_boyutlu_ozet AS
 SELECT
     CASE
-        WHEN GROUPING(h.cinsiyet) = 1 THEN 'tum cinsiyetler'
-        ELSE COALESCE(h.cinsiyet, 'bilinmiyor')
+        WHEN GROUPING(g.cinsiyet_kod) = 1 THEN 'tum cinsiyetler'
+        ELSE COALESCE(g.cinsiyet_kod, 'bilinmiyor')
     END AS cinsiyet,
+
     CASE
         WHEN GROUPING(b.ad) = 1 THEN 'tum bolgeler'
         ELSE COALESCE(b.ad, 'bilinmiyor')
     END AS bolge,
+
     CASE
         WHEN GROUPING(t.ad) = 1 THEN 'tum teshisler'
         ELSE COALESCE(t.ad, 'bilinmiyor')
     END AS teshis,
-    COUNT(*) AS lezyon_sayisi
-FROM lezyon l
-JOIN kaynak_hasta h ON l.hasta_id = h.hasta_id 
-LEFT JOIN anatomik_bolge b ON l.bolge_id = b.bolge_id 
-LEFT JOIN teshis t ON l.teshis_id = t.teshis_id 
-GROUP BY ROLLUP (h.cinsiyet, b.ad, t.ad);
+
+    COUNT(DISTINCT l.lezyon_id) AS lezyon_sayisi
+
+FROM goruntu g
+JOIN lezyon l ON g.lezyon_id = l.lezyon_id
+LEFT JOIN anatomik_bolge b ON l.bolge_id = b.bolge_id
+LEFT JOIN teshis t ON l.teshis_id = t.teshis_id
+
+WHERE g.kopya_mi = FALSE
+
+GROUP BY ROLLUP (g.cinsiyet_kod, b.ad, t.ad);
 
 
 CREATE OR REPLACE VIEW v_hasta_vaka_sayilari AS

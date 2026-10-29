@@ -6,7 +6,7 @@ CHECK (yaklasik_yas BETWEEN 0 AND 120);
 
 ALTER TABLE kaynak_hasta
 ADD CONSTRAINT ck_kaynak_hasta_cinsiyet
-CHECK (cinsiyet IN ('erkek', 'kadın', 'bilinmiyor'));
+CHECK (cinsiyet IN ('male', 'female'));
 
 ALTER TABLE goruntu_vektoru
 ADD CONSTRAINT uq_goruntu_model
@@ -44,6 +44,25 @@ CHECK(
         sorgu_kaynagi = 'yüklenen'
         AND kaynak_goruntu_id IS NULL
     )
+);
+
+ALTER TABLE model
+ADD CONSTRAINT ck_model_vektor_boyutu
+CHECK (vektor_boyutu = 512);
+
+ALTER TABLE sorgu_sonucu
+ADD CONSTRAINT uq_sorgu_sira
+UNIQUE (sorgu_id, sira);
+
+ALTER TABLE goruntu
+ADD CONSTRAINT ck_goruntu_veri_seti
+CHECK (veri_seti IN ('isic2020', 'ham10000'));
+
+ALTER TABLE goruntu
+ADD CONSTRAINT ck_goruntu_cinsiyet_kod
+CHECK (
+    cinsiyet_kod IS NULL
+    OR cinsiyet_kod IN ('male', 'female')
 );
 
 COMMIT;

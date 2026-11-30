@@ -6,14 +6,16 @@ import os
 import subprocess
 import sys
 import time
-
+import httpx
 import numpy as np
 from dotenv import load_dotenv
 from qdrant_client import QdrantClient, models as m
 
 load_dotenv()
 c = QdrantClient(url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
-                 api_key=os.getenv("QDRANT_ANAHTAR"), timeout=900)
+                 api_key=os.getenv("QDRANT_ANAHTAR"), timeout=900,
+                 limits=httpx.Limits(max_connections=10,
+                                     max_keepalive_connections=10))
 
 TOHUM = 42                  # NFR-26: sabit tohum
 DIM = 512

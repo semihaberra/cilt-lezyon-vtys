@@ -1,5 +1,6 @@
 # NFR-32: VakaDeposu arayuzunun Qdrant uygulamasi (TASLAK)
 import os
+import httpx
 from dotenv import load_dotenv
 from qdrant_client import QdrantClient, models as m
 from veritabani.depo import VakaDeposu, Filtre, Sonuc
@@ -11,7 +12,9 @@ load_dotenv()
 class QdrantDeposu(VakaDeposu):
     def __init__(self, koleksiyon="vakalar"):
         self.c = QdrantClient(url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
-                              api_key=os.getenv("QDRANT_ANAHTAR"))
+                              api_key=os.getenv("QDRANT_ANAHTAR"),
+                              limits=httpx.Limits(max_connections=10,
+                                                  max_keepalive_connections=10))
         self.koleksiyon = koleksiyon
         self.kopyalari_dahil = False   # DBR-45: kopya goruntuler aramada kullanilmaz
 

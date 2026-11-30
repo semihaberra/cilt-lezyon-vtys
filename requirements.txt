@@ -27,3 +27,8 @@ python-dotenv
 # Görüntü işleme ve test
 opencv-python
 pytest
+
+open_clip_torch         4.2.2
+torch                   2.15.0+cpu
+torchvision             0.29.2+cpu
+transformers            5.24.1

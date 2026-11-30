@@ -20,6 +20,7 @@ tqdm
 
 # Arayüz ve yardımcılar
 streamlit
+plotly
 bcrypt
 openpyxl
 python-dotenv

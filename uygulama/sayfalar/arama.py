@@ -2,6 +2,7 @@ import time
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+import json
 from kimlik import rol_gerekli
 from sahte_depo import SahteDepo, Filtre, VERI
 from goruntu_isleme.kalite import denetle, GoruntuHatasi
@@ -13,6 +14,17 @@ def depo_getir():
     return SahteDepo()              # ileride: depo_olustur()
 
 depo = depo_getir()
+
+@st.cache_data
+def anlamli_alt_sinir(model):
+    """FR-26: Rastgele iki görüntünün ortalama benzerliği; bunun altı anlamlı değil.
+    Değer Semiha'nın vektorler_<model>.json dosyasından okunur."""
+    yol = VERI / "vektorler" / f"vektorler_{model}.json"
+    try:
+        bilgi = json.loads(yol.read_text(encoding="utf-8"))
+        return round(bilgi["dogrulama"]["rastgele_ciftler_ortalama_benzerlik"], 2)
+    except (FileNotFoundError, KeyError):
+        return 0.0
 st.title("Benzer vaka ara")
 
 # --- Filtreler (FR-04, FR-24 - FR-27): ekranda Turkce ad, filtrede kod ---
@@ -31,8 +43,14 @@ with st.sidebar:
     teshisler = st.multiselect("Yalnızca şu teşhisler", list(tesh),
                                format_func=lambda kod: tesh[kod], placeholder="Seçiniz")
     k = st.radio("Sonuç sayısı", [5, 10, 20], index=1, horizontal=True)
-    esik = st.slider("En düşük benzerlik", 0.0, 1.0, 0.0, 0.05)
     model = st.selectbox("Model", ["clip", "biomedclip"])
+    alt = anlamli_alt_sinir(model)
+    esik = st.slider("En düşük benzerlik", alt, 1.0, alt, 0.01,
+                     key=f"esik_{model}",
+                     help=f"Rastgele iki görüntünün ortalama benzerliği bu modelde {alt:.2f}; "
+                          "bunun altındaki skorlar anlamlı bir benzerlik göstermez.")
+    if alt == 0.0:
+        st.caption("Model bilgi dosyası bulunamadı (veri/vektorler/), eşik 0'dan başlıyor.")
 
 # --- Görüntü yükleme (FR-01, FR-20, FR-21, FR-23, NFR-27) ---
 dosya = st.file_uploader("Lezyon görüntüsü (JPG/PNG, en fazla 10 MB)", type=["jpg", "jpeg", "png"])

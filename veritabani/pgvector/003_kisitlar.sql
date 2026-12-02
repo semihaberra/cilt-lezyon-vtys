@@ -41,7 +41,7 @@ CHECK(
     )
     OR
     (
-        sorgu_kaynagi = 'yüklenen'
+        sorgu_kaynagi = U&'y\00FCklenen'
         AND kaynak_goruntu_id IS NULL
     )
 );

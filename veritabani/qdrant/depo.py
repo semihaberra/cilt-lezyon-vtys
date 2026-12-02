@@ -74,4 +74,6 @@ class QdrantDeposu(VakaDeposu):
 
     @korumali
     def say(self) -> int:
-        return self.c.count(self.koleksiyon, exact=True).count
+        # Aranabilir (kopyasiz) kayit sayisi: ekipte kararlastirildi
+        return self.c.count(self.koleksiyon, count_filter=self._filtre(Filtre()),
+                            exact=True).count

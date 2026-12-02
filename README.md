@@ -1,6 +1,6 @@
 # cilt-lezyon-vtys
 
-\## Docker ortamı (PostgreSQL + pgvector ve Qdrant)
+## Docker ortamı (PostgreSQL + pgvector ve Qdrant)
 
 
 
@@ -8,39 +8,39 @@ Gereksinim: Docker Desktop kurulu ve açık olmalı (sol altta "Engine running")
 
 
 
-\### Kurulum
+### Kurulum
 
 
 
-1\. Depoyu klonla ve proje klasörüne gir.
+1. Depoyu klonla ve proje klasörüne gir.
 
-2\. `.env.example` dosyasını `.env` adıyla kopyala ve şifreleri yaz:
+2. `.env.example` dosyasını `.env` adıyla kopyala ve şifreleri yaz:
 
-&#x20;  - Windows PowerShell: `copy .env.example .env`
+  - Windows PowerShell: `copy .env.example .env`
 
-&#x20;  - Mac/Linux: `cp .env.example .env`
+  - Mac/Linux: `cp .env.example .env`
 
-3\. Ortamı başlat (proje ana klasöründen):
+3. Ortamı başlat (proje ana klasöründen):
 
 
 
 ```
 
-&#x20;  docker compose -f docker/docker-compose.yml --env-file .env up -d
+  docker compose -f docker/docker-compose.yml --env-file .env up -d
 
 ```
 
 
 
-4\. Kontrol et:
+4. Kontrol et:
 
-&#x20;  - `docker ps` komutunda iki konteyner `Up` görünmeli.
+  - `docker ps` komutunda iki konteyner `Up` görünmeli.
 
-&#x20;  - Qdrant paneli: http://localhost:6333/dashboard
+  - Qdrant paneli: http://localhost:6333/dashboard
 
 
 
-\### Sürümler ve portlar
+### Sürümler ve portlar
 
 
 
@@ -57,7 +57,7 @@ Sürümler sabittir, `latest` kullanılmaz (NFR-10, NFR-35).
 
 
 
-\### Bağlantı testi
+### Bağlantı testi
 
 
 
@@ -65,31 +65,31 @@ Sürümler sabittir, `latest` kullanılmaz (NFR-10, NFR-35).
 
 pip install qdrant-client python-dotenv
 
-python testler/qdrant\_baglanti.py
+python testler/qdrant_baglanti.py
 
 ```
 
 
 
-Çıktıda `collections=\[]` görünmesi bağlantının çalıştığını gösterir.
+Çıktıda `collections=[]` görünmesi bağlantının çalıştığını gösterir.
 
 
 
-\### Durdurma
+### Durdurma
 
 
 
-\- Durdur (veri kalır): `docker compose -f docker/docker-compose.yml --env-file .env down`
+- Durdur (veri kalır): `docker compose -f docker/docker-compose.yml --env-file .env down`
 
-\- Verileri de sil: komutun sonuna `-v` ekle.
-
-
-
-\### Notlar
+- Verileri de sil: komutun sonuna `-v` ekle.
 
 
 
-\- `.env` dosyası depoya girmez, yalnızca `.env.example` girer.
+### Notlar
 
-\- Qdrant ve PostgreSQL şifreleri `.env` dosyasında tutulur.
+
+
+- `.env` dosyası depoya girmez, yalnızca `.env.example` girer.
+
+- Qdrant ve PostgreSQL şifreleri `.env` dosyasında tutulur.
 

@@ -15,6 +15,9 @@ if __name__ == "__main__":
         print(f"  {h.value:30s} {h.count}")
 
     # Anlik yedek (snapshot)
-    ad = c.get_aliases().aliases[0].collection_name
+    bagli = {a.alias_name: a.collection_name for a in c.get_aliases().aliases}
+    ad = bagli.get("vakalar")
+    if ad is None:
+        raise SystemExit("HATA: 'vakalar' takma adi bulunamadi")
     snap = c.create_snapshot(ad)
     print("\nYedek olusturuldu:", snap.name, "-> koleksiyon:", ad)

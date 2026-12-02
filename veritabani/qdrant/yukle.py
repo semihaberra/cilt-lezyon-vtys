@@ -54,6 +54,10 @@ for ad, v in (("clip", clip), ("biomedclip", bio)):
 print("Okundu:", len(ust), "satir")
 
 # 2. Yeni koleksiyonu kur
+bagli = {a.alias_name: a.collection_name for a in c.get_aliases().aliases}
+if bagli.get(ALIAS) == AD:
+    sys.exit(f"HATA: {AD} su an '{ALIAS}' takma adiyla kullaniliyor, silinmez. "
+             "Baska bir koleksiyon adi ver.")
 if c.collection_exists(AD):
     c.delete_collection(AD)
 try:

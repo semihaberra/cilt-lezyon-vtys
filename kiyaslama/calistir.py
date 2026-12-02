@@ -8,6 +8,7 @@ import sys
 import time
 import httpx
 import numpy as np
+import pandas as pd
 from dotenv import load_dotenv
 from qdrant_client import QdrantClient, models as m
 
@@ -26,7 +27,8 @@ ISINMA = 50
 TEKRAR = 3                  # NFR-33: her olcum 3 tekrar
 EF_DEGERLERI = (16, 40, 128)
 SISTEMLER = ("qdrant", "qdrant_int8")   # pgvector, Nehir'in deposu hazir olunca eklenecek
-GERCEK_DOSYA = "veri/vektorler_clip.npy"  # Semiha'nin dosyasi gelince otomatik kullanilir
+GERCEK_DOSYA = "veri/gercek/vektorler_clip.npy"   # Semiha'nin dosyasi
+KIMLIK_DOSYASI = "veri/gercek/kimlikler.csv"
 VERI = "clip" if os.path.exists(GERCEK_DOSYA) else "rastgele_yer_tutucu"
 KLASOR = "veri/kiyaslama"
 SONUC = "kiyaslama/sonuclar"
@@ -40,7 +42,12 @@ def normalize(v):
 
 def gercek_vektorler():
     if os.path.exists(GERCEK_DOSYA):
-        return np.load(GERCEK_DOSYA).astype("float32")
+        v = np.load(GERCEK_DOSYA).astype("float32")
+        kim = pd.read_csv(KIMLIK_DOSYASI)["goruntu_id"]
+        ust = pd.read_parquet("veri/ust_veri.parquet").set_index("goruntu_id")
+        kopya = ust.loc[kim, "kopya_mi"].to_numpy(dtype=bool)
+        print(f"Gercek vektor: {len(v)} -> kopyalar haric {int((~kopya).sum())}")
+        return v[~kopya]
     rng = np.random.default_rng(TOHUM)
     return normalize(rng.standard_normal((33126, DIM), dtype=np.float32))
 

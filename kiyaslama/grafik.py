@@ -7,7 +7,7 @@ dosyalar = glob.glob("kiyaslama/sonuclar/*.csv")
 df = pd.concat([pd.read_csv(d) for d in dosyalar], ignore_index=True)
 
 N = 100_000
-VERI = "rastgele_yer_tutucu"   # gercek vektorlerle yeniden olcunce "clip" yazilacak
+VERI = "clip"   # gercek vektorlerle yeniden olcunce "clip" yazilacak
 df = df[(df["n"] == N) & (df["veri"] == VERI)]
 
 # 3 tekrarin ortalamasi

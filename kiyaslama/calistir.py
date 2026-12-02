@@ -2,6 +2,7 @@
 # Kullanim:  python kiyaslama/calistir.py             (varsayilan: 100000 vektor)
 #            python kiyaslama/calistir.py 100000 500000
 import csv
+import hashlib
 import os
 import subprocess
 import sys
@@ -33,8 +34,29 @@ VERI = "clip" if os.path.exists(GERCEK_DOSYA) else "rastgele_yer_tutucu"
 KLASOR = "veri/kiyaslama"
 SONUC = "kiyaslama/sonuclar"
 BASLIK = ["sistem", "veri", "n", "ef_search", "tekrar", "recall_at_10",
-          "ort_ms", "p95_ms", "sorgu_sn"]
+          "ort_ms", "p95_ms", "p99_ms", "sorgu_sn",
+          "olusturma_s", "disk_bayt", "bellek_bayt"]
 
+def konteyner(komut):
+    try:
+        r = subprocess.run(["docker", "exec", "vtys_qdrant", "sh", "-c", komut],
+                           capture_output=True, text=True, timeout=60)
+        return r.stdout if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def bellek():
+    # Qdrant surecinin kendi bellegi + bellege eslenen dosya sayfalari (bayt)
+    cikti = konteyner("grep -E '^(anon|file_mapped) ' /sys/fs/cgroup/memory.stat")
+    if not cikti:
+        return None
+    return sum(int(s.split()[1]) for s in cikti.splitlines() if s.strip())
+
+
+def disk(ad):
+    cikti = konteyner(f"du -sb /qdrant/storage/collections/{ad}")
+    return int(cikti.split()[0]) if cikti else None
 
 def normalize(v):
     return v / np.linalg.norm(v, axis=1, keepdims=True)
@@ -84,12 +106,15 @@ def veri_hazirla(n):
     print(f"Test verisi uretildi: {n} vektor, {N_SORGU} sorgu")
     return veri, sorgu, dogru
 
+def ozet(veri):
+    # Veri degisirse ad degissin, eski koleksiyon yeniden kullanilmasin
+    return hashlib.sha1(np.ascontiguousarray(veri).data).hexdigest()[:8]
 
 def koleksiyon_hazirla(sistem, veri):
-    ad = f"kiyas_{VERI}_{len(veri)}" + ("_int8" if sistem == "qdrant_int8" else "")
+    ad = f"kiyas_{VERI}_{len(veri)}_{ozet(veri)}" + ("_int8" if sistem == "qdrant_int8" else "")
     if c.collection_exists(ad):
         if c.count(ad, exact=True).count == len(veri):
-            return ad
+            return ad, None
         c.delete_collection(ad)
     kuantum = None
     if sistem == "qdrant_int8":      # DBR-113
@@ -107,8 +132,9 @@ def koleksiyon_hazirla(sistem, veri):
     c.update_collection(ad, optimizers_config=m.OptimizersConfigDiff(indexing_threshold=20000))
     while c.get_collection(ad).status != m.CollectionStatus.GREEN:
         time.sleep(2)
-    print(f"{ad}: yuklendi ve indekslendi ({time.perf_counter() - t0:.0f} sn)")
-    return ad
+    sure = time.perf_counter() - t0
+    print(f"{ad}: yuklendi ve indekslendi ({sure:.0f} sn)")
+    return ad, sure
 
 
 def olc(ad, ef, sorgu, dogru, sistem):
@@ -126,7 +152,8 @@ def olc(ad, ef, sorgu, dogru, sistem):
         recaller.append(len({p.id for p in r.points} & set(dg[:K].tolist())) / K)
     sureler = np.array(sureler)
     return (float(np.mean(recaller)), float(sureler.mean()),
-            float(np.percentile(sureler, 95)), float(1000 / sureler.mean()))
+            float(np.percentile(sureler, 95)), float(np.percentile(sureler, 99)),
+            float(1000 / sureler.mean()))
 
 
 def biten_olcumler(yol):
@@ -149,18 +176,28 @@ def calistir(n):
             w.writerow(BASLIK)
         for sistem in SISTEMLER:
             ad = None
+            olusturma = disk_b = bellek_b = None
+            taban = bellek()                          # koleksiyon kurulmadan once
             for ef in EF_DEGERLERI:
                 for t in range(1, TEKRAR + 1):
                     if (sistem, ef, t) in biten:
                         continue
                     if ad is None:
-                        ad = koleksiyon_hazirla(sistem, veri)
-                    rec, ort, p95, qps = olc(ad, ef, sorgu, dogru, sistem)
-                    w.writerow([sistem, VERI, n, ef, t, round(rec, 4),
-                                round(ort, 2), round(p95, 2), round(qps, 1)])
+                        ad, olusturma = koleksiyon_hazirla(sistem, veri)
+                    rec, ort, p95, p99, qps = olc(ad, ef, sorgu, dogru, sistem)
+                    simdi = bellek()
+                    if bellek_b is None and taban is not None and simdi is not None:
+                        bellek_b = simdi - taban
+                    if disk_b is None:
+                        disk_b = disk(ad)                 # sorgulardan sonra, gecici dosyalar temizlenince
+                    w.writerow([sistem, VERI, n, ef, t, round(rec, 4), round(ort, 2),
+                                round(p95, 2), round(p99, 2), round(qps, 1),
+                                None if olusturma is None else round(olusturma, 1),
+                                disk_b, bellek_b])
                     f.flush()                         # her olcum hemen diske yazilir
                     print(f"{sistem:12s} ef={ef:4d} tekrar={t}  recall={rec:.3f}  "
-                          f"ort={ort:.1f} ms  p95={p95:.1f} ms  sorgu/sn={qps:.0f}")
+                          f"ort={ort:.1f} ms  p95={p95:.1f} ms  p99={p99:.1f} ms  "
+                          f"sorgu/sn={qps:.0f}")
     print("CSV:", os.path.abspath(yol))
 
 

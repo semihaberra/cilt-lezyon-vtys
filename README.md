@@ -46,10 +46,10 @@ Gereksinim: Docker Desktop kurulu ve açık olmalı (sol altta "Engine running")
 
 | Servis | İmaj | Port | Kaynak sınırı |
 |---|---|---|---|
-| PostgreSQL + pgvector | pgvector/pgvector:pg17 | 5433 | 4 CPU, 3 GB |
-| Qdrant | qdrant/qdrant:v1.19.2 | 6333 | 4 CPU, 3 GB |
+| PostgreSQL + pgvector | pgvector/pgvector:pg17 | 5433 | 4 CPU, 6 GB |
+| Qdrant | qdrant/qdrant:v1.19.2 | 6333 | 4 CPU, 6 GB |
 
-Kıyaslama testleri iki sistem için aynı Docker sınırlarıyla çalıştırılır (NFR-33). Sınır değişirse kıyaslama raporuna yazılır.
+Kıyaslama testleri iki sistem için aynı Docker sınırlarıyla çalıştırılır (NFR-33) ve ölçüm sırasında diğer konteyner durdurulur. Geliştirme bilgisayarında Docker Desktop'ın kullanılabilir belleği 7,4 GiB olduğundan NFR-33'teki 8 GB örneği uygulanamadı, iki sisteme de eşit 6 GB verildi. Sınır değişirse kıyaslama raporuna yazılır.
 
 
 

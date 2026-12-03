@@ -46,9 +46,10 @@ class QdrantDeposu(VakaDeposu):
     def _sonuc(self, p) -> Sonuc:
         d = p.payload
         return Sonuc(goruntu_id=d["goruntu_id"], lezyon_id=d["lezyon_id"],
-                     benzerlik=p.score, teshis=d["teshis"],
+                     benzerlik=p.score, teshis=d.get("teshis") or "bilinmiyor",
                      kotu_huylu=d["kotu_huylu"], yas=d.get("yas"),
-                     cinsiyet=d.get("cinsiyet"), bolge=d.get("bolge"),
+                     cinsiyet=d.get("cinsiyet") or "bilinmiyor",
+                     bolge=d.get("bolge") or "bilinmiyor",
                      dosya_yolu=d.get("dosya_yolu"))
     @korumali
     def ara(self, vektor, model: str, k: int, filtre: Filtre) -> list[Sonuc]:

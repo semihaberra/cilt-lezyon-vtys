@@ -6,7 +6,7 @@ from collections import defaultdict
 
 GIRIS = "kiyaslama/sonuclar/kiyaslama_clip_100000.csv"
 CIKIS = "kiyaslama/sonuclar/indeks_testi_ornek.csv"
-SURUM = "qdrant"   # DIKKAT: Nehir'in indeks_testi.surum degerleriyle eslestirilecek
+SURUM = "B"   # DBR-12: A = pgvector, B = Qdrant
 SUTUNLAR = ["surum", "indeks_turu", "parametreler", "niceleme", "satir_sayisi",
             "eszamanli_istemci", "filtre_seciciligi", "ortalama_ms", "p95_ms",
             "p99_ms", "sorgu_sn", "recall_10", "olusturma_suresi_s",

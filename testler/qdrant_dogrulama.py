@@ -8,6 +8,7 @@ d = QdrantDeposu()
 
 # 1) say() kopyasiz sayar
 assert d.say() == 42716, d.say()
+assert d.say(kopyalar_dahil=True) == 43141
 
 # 2) Kopya kayit varsayilan aramada cikmaz, kopyalar dahilken cikar
 kopya = d.c.scroll(

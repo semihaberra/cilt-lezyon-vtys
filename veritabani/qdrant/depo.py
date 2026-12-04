@@ -74,7 +74,9 @@ class QdrantDeposu(VakaDeposu):
         raise NotImplementedError("Sonra yazilacak (DBR-100)")
 
     @korumali
-    def say(self) -> int:
-        # Aranabilir (kopyasiz) kayit sayisi: ekipte kararlastirildi
-        return self.c.count(self.koleksiyon, count_filter=self._filtre(Filtre()),
-                            exact=True).count
+    @korumali
+    def say(self, kopyalar_dahil: bool = False) -> int:
+        # Varsayilan: aranabilir (kopyasiz) kayit. Yonetici istatistigi (FR-56): True
+        filtre = None if kopyalar_dahil else m.Filter(must_not=[m.FieldCondition(
+            key="kopya_mi", match=m.MatchValue(value=True))])
+        return self.c.count(self.koleksiyon, count_filter=filtre, exact=True).count

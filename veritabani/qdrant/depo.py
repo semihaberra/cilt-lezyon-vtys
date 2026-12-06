@@ -208,7 +208,7 @@ class QdrantDeposu(VakaDeposu):
 
     @korumali
     def olasi_kopya_ornek(self, model: str = "clip", ornek: int = 1000,
-                          komsu: int = 3, esik: float = 0.98) -> list[dict]:
+                          komsu: int = 3, esik: float = 0.99) -> list[dict]:
         # DBR-99 (hizli yol): Qdrant'in yerleske uzaklik matrisi islevi. `ornek` rastgele
         # nokta secilir, her birinin en yakin `komsu` komsusu alinir; esik ustu ciftler doner.
         r = self.c.search_matrix_pairs(self.koleksiyon, query_filter=self._kopyasiz(),
@@ -226,7 +226,7 @@ class QdrantDeposu(VakaDeposu):
         return sorted(sonuc.values(), key=lambda c: -c["benzerlik"])
 
     @korumali
-    def olasi_kopyalar(self, model: str = "clip", esik: float = 0.98,
+    def olasi_kopyalar(self, model: str = "clip", esik: float = 0.99,
                        parca: int = 256) -> list[dict]:
         # DBR-99 (tum arsiv): her kayit icin toplu en yakin komsu sorgusu. Kopya
         # isaretli (kopya_mi) kayitlar dahil edilmez; ayni cift bir kez raporlanir.

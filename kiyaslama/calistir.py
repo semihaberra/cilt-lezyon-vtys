@@ -27,8 +27,9 @@ K = 10
 K_DOGRU = 100
 ISINMA = 50
 TEKRAR = 3                  # NFR-33: her olcum 3 tekrar
-EF_DEGERLERI = (16, 40, 128)
-SISTEMLER = ("qdrant", "qdrant_int8", "qdrant_int8_os2", "qdrant_int8_os3")   # pgvector, Nehir'in deposu hazir olunca eklenecek
+EF_DEGERLERI = (16, 40, 128, 256)
+SISTEMLER = ("qdrant", "qdrant_m32", "qdrant_int8", "qdrant_int8_os2", "qdrant_int8_os3")   # pgvector, Nehir'in deposu hazir olunca eklenecek
+HNSW_M = {"qdrant_m32": 32}      # varsayilan m=16; ef_construct=64 sabit kalir
 OVERSAMPLING = {"qdrant_int8_os2": 2.0, "qdrant_int8_os3": 3.0}   # INT8 + yeniden puanlama icin aday carpani
 
 
@@ -40,8 +41,14 @@ def ilk_var(adaylar):
     return None
 
 
-GERCEK_DOSYA = ilk_var(["veri/vektorler/vektorler_clip.npy",
-                        "veri/gercek/vektorler_clip.npy"])   # Semiha'nin dosyasi
+def vektor_dosyasi(model):
+    # Dosya yeni yolda (veri/vektorler/) ya da eski yolda (veri/gercek/) olabilir
+    return ilk_var([f"veri/vektorler/vektorler_{model}.npy",
+                    f"veri/gercek/vektorler_{model}.npy"])   # Semiha'nin dosyalari
+
+
+MODELLER = ("clip", "biomedclip")
+GERCEK_DOSYA = vektor_dosyasi("clip")
 KIMLIK_DOSYASI = ilk_var(["veri/vektorler/kimlikler.csv",
                           "veri/gercek/kimlikler.csv"])
 UST_VERI = "veri/ust_veri.parquet"
@@ -123,14 +130,15 @@ def dogru_komsular(veri, sorgu, k=K_DOGRU, parca=100):
     return np.vstack(sonuc)
 
 
-def holdout_hazirla():
+def holdout_hazirla(model="clip"):
     yol = f"{KLASOR}/{VERI}"
     adlar = ("veri", "sorgu", "dogru")
     if all(os.path.exists(f"{yol}_{a}.npy") for a in adlar):
         return [np.load(f"{yol}_{a}.npy") for a in adlar]
-    if not GERCEK_DOSYA:
-        sys.exit("Gercek vektor dosyasi bulunamadi (veri/vektorler/vektorler_clip.npy)")
-    v = np.load(GERCEK_DOSYA)
+    dosya = vektor_dosyasi(model)
+    if not dosya:
+        sys.exit(f"Gercek vektor dosyasi bulunamadi (veri/vektorler/vektorler_{model}.npy)")
+    v = np.load(dosya)
     kim = pd.read_csv(KIMLIK_DOSYASI)["goruntu_id"]
     ust = pd.read_parquet(UST_VERI).set_index("goruntu_id")
     veri, sorgu = holdout_ayir(v, kim, ust)
@@ -142,8 +150,8 @@ def holdout_hazirla():
 
 
 def veri_hazirla(n):
-    if n == "gercek":
-        return holdout_hazirla()
+    if n == "gercek" or n.startswith("gercek_"):
+        return holdout_hazirla(n.split("_", 1)[1] if "_" in n else "clip")
     n = int(n)
     yol = f"{KLASOR}/{VERI}_{n}"
     adlar = ("veri", "sorgu", "dogru")
@@ -170,7 +178,9 @@ def ozet(veri):
     return hashlib.sha1(np.ascontiguousarray(veri).data).hexdigest()[:8]
 
 def koleksiyon_hazirla(sistem, veri):
-    ad = f"kiyas_{VERI}_{len(veri)}_{ozet(veri)}" + ("_int8" if sistem.startswith("qdrant_int8") else "")
+    ad = (f"kiyas_{VERI}_{len(veri)}_{ozet(veri)}"
+          + ("_int8" if sistem.startswith("qdrant_int8") else "")
+          + ("_m32" if sistem == "qdrant_m32" else ""))
     if c.collection_exists(ad):
         if c.count(ad, exact=True).count == len(veri):
             return ad, None
@@ -182,7 +192,7 @@ def koleksiyon_hazirla(sistem, veri):
     c.create_collection(
         ad,
         vectors_config=m.VectorParams(size=DIM, distance=m.Distance.COSINE),
-        hnsw_config=m.HnswConfigDiff(m=16, ef_construct=64),
+        hnsw_config=m.HnswConfigDiff(m=HNSW_M.get(sistem, 16), ef_construct=64),
         optimizers_config=m.OptimizersConfigDiff(indexing_threshold=0),
         quantization_config=kuantum,
     )
@@ -246,8 +256,8 @@ def calistir(n):
                         ad, olusturma = koleksiyon_hazirla(sistem, veri)
                     rec, ort, p95, p99, qps = olc(ad, ef, sorgu, dogru, sistem)
                     simdi = bellek()
-                    # oversampling varyantlari hazir koleksiyonu kullanir, bellek farki anlamsiz olur
-                    if (sistem not in OVERSAMPLING and bellek_b is None
+                    # bellek farki yalniz bu calistirmada yeni kurulan koleksiyon icin anlamli
+                    if (olusturma is not None and bellek_b is None
                             and taban is not None and simdi is not None):
                         bellek_b = simdi - taban
                     if disk_b is None:
@@ -265,6 +275,9 @@ def calistir(n):
 
 if __name__ == "__main__":
     for arg in sys.argv[1:] or ["100000"]:
-        VERI = "clip_holdout" if arg == "gercek" else VERI_SENTETIK
+        if arg.startswith("gercek"):
+            VERI = (arg.partition("_")[2] or "clip") + "_holdout"   # clip_holdout / biomedclip_holdout
+        else:
+            VERI = VERI_SENTETIK
         calistir(arg)
     subprocess.run([sys.executable, "kiyaslama/grafik.py"], check=False)

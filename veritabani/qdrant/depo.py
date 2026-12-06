@@ -1,5 +1,8 @@
-# NFR-32: VakaDeposu arayuzunun Qdrant uygulamasi (TASLAK)
+# NFR-32: VakaDeposu arayuzunun Qdrant uygulamasi
+# DBR-100: toplu_yukle, DBR-101: guncelle / sil, eslestirme: kimlikler / esitleme_raporu
 import os
+import uuid
+from typing import Any, Iterable
 import httpx
 from dotenv import load_dotenv
 from qdrant_client import QdrantClient, models as m
@@ -8,13 +11,55 @@ from veritabani.qdrant.hata import korumali
 
 load_dotenv()
 
+VEKTOR_ADLARI = ("clip", "biomedclip")
+VEKTOR_BOYUTU = 512
+AD_ALANI = uuid.UUID("6f1c2a52-0000-4000-8000-000000000000")  # yukle.py ile ayni sabit
+
+
+def nokta_id(goruntu_id: str) -> str:
+    # Sabit kimlik: ayni goruntu tekrar yuklenince cogalmaz, ustune yazilir (DBR-106)
+    return str(uuid.uuid5(AD_ALANI, str(goruntu_id)))
+
+
+def _temiz(v):
+    if v is None:
+        return None
+    if hasattr(v, "item"):          # numpy turleri
+        v = v.item()
+    if isinstance(v, float) and v != v:   # NaN -> None
+        return None
+    return v
+
+
+def _payload(kayit: dict) -> dict:
+    p = {k: _temiz(v) for k, v in kayit.items() if k != "vektorler"}
+    if p.get("yas") is not None:
+        p["yas"] = int(p["yas"])
+    for k in ("kotu_huylu", "dosya_var", "kopya_mi"):
+        if p.get(k) is not None:
+            p[k] = bool(p[k])
+    return p
+
+
+def _vektorler(vektorler: dict) -> dict:
+    bilinmeyen = set(vektorler) - set(VEKTOR_ADLARI)
+    if bilinmeyen:
+        raise ValueError(f"Bilinmeyen vektor adi: {sorted(bilinmeyen)}")
+    cikti = {}
+    for ad, v in vektorler.items():
+        v = [float(x) for x in v]
+        if len(v) != VEKTOR_BOYUTU:
+            raise ValueError(f"{ad} vektoru {VEKTOR_BOYUTU} boyutlu olmali, {len(v)} geldi")
+        cikti[ad] = v
+    return cikti
+
 
 class QdrantDeposu(VakaDeposu):
-    def __init__(self, koleksiyon="vakalar"):
-        self.c = QdrantClient(url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
-                              api_key=os.getenv("QDRANT_ANAHTAR"),
-                              limits=httpx.Limits(max_connections=10,
-                                                  max_keepalive_connections=10))
+    def __init__(self, koleksiyon="vakalar", istemci=None):
+        self.c = istemci or QdrantClient(
+            url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
+            api_key=os.getenv("QDRANT_ANAHTAR"),
+            limits=httpx.Limits(max_connections=10, max_keepalive_connections=10))
         self.koleksiyon = koleksiyon
         self.kopyalari_dahil = False   # DBR-45: kopya goruntuler aramada kullanilmaz
 
@@ -51,6 +96,7 @@ class QdrantDeposu(VakaDeposu):
                      cinsiyet=d.get("cinsiyet") or "bilinmiyor",
                      bolge=d.get("bolge") or "bilinmiyor",
                      dosya_yolu=d.get("dosya_yolu"))
+
     @korumali
     def ara(self, vektor, model: str, k: int, filtre: Filtre) -> list[Sonuc]:
         r = self.c.query_points(
@@ -70,10 +116,86 @@ class QdrantDeposu(VakaDeposu):
             score_threshold=filtre.min_benzerlik,
             with_payload=True)
         return [self._sonuc(g.hits[0]) for g in r.groups]
-    def toplu_yukle(self, kayitlar) -> int:
-        raise NotImplementedError("Sonra yazilacak (DBR-100)")
 
     @korumali
+    def _yukle_parca(self, noktalar):
+        # Ayni sabit kimlikle ekle-guncelle: yeniden deneme veriyi cogaltmaz (DBR-106)
+        self.c.upsert(self.koleksiyon, points=noktalar, wait=True)
+
+    def toplu_yukle(self, kayitlar: Iterable[Any], parca: int = 256) -> int:
+        # DBR-100. Her kayit bir sozluk: payload alanlari + "goruntu_id" +
+        # "vektorler": {"clip": [512 sayi], "biomedclip": [512 sayi]}
+        yuklenen, tampon = 0, []
+        for kayit in kayitlar:
+            if not kayit.get("goruntu_id"):
+                raise ValueError("Kayitta goruntu_id yok")
+            vek = _vektorler(kayit.get("vektorler") or {})
+            if set(vek) != set(VEKTOR_ADLARI):
+                raise ValueError(f"{kayit['goruntu_id']}: iki vektor de gerekli {VEKTOR_ADLARI}")
+            tampon.append(m.PointStruct(id=nokta_id(kayit["goruntu_id"]),
+                                        vector=vek, payload=_payload(kayit)))
+            if len(tampon) >= parca:
+                self._yukle_parca(tampon)
+                yuklenen += len(tampon)
+                tampon = []
+        if tampon:
+            self._yukle_parca(tampon)
+            yuklenen += len(tampon)
+        return yuklenen
+
+    @korumali
+    def _var_mi(self, goruntu_id: str) -> bool:
+        return bool(self.c.retrieve(self.koleksiyon, ids=[nokta_id(goruntu_id)],
+                                    with_payload=False, with_vectors=False))
+
+    @korumali
+    def _guncelle(self, goruntu_id, payload, vektorler):
+        pid = nokta_id(goruntu_id)
+        if payload:
+            self.c.set_payload(self.koleksiyon, payload=payload, points=[pid], wait=True)
+        if vektorler:
+            self.c.update_vectors(self.koleksiyon,
+                                  points=[m.PointVectors(id=pid, vector=vektorler)], wait=True)
+
+    def guncelle(self, goruntu_id: str, payload: dict | None = None,
+                 vektorler: dict | None = None) -> bool:
+        # DBR-101: yalniz verilen alanlar degisir; kayit yoksa False
+        if not self._var_mi(goruntu_id):
+            return False
+        self._guncelle(goruntu_id, _payload(payload or {}), _vektorler(vektorler or {}))
+        return True
+
+    @korumali
+    def _sil(self, goruntu_id):
+        self.c.delete(self.koleksiyon, points_selector=m.PointIdsList(
+            points=[nokta_id(goruntu_id)]), wait=True)
+
+    def sil(self, goruntu_id: str) -> bool:
+        # DBR-101: kayit yoksa False
+        if not self._var_mi(goruntu_id):
+            return False
+        self._sil(goruntu_id)
+        return True
+
+    @korumali
+    def kimlikler(self, parca: int = 1000) -> set[str]:
+        # Koleksiyondaki tum goruntu_id'ler (kopyalar dahil) - eslestirme icin
+        sonuc, sonraki = set(), None
+        while True:
+            noktalar, sonraki = self.c.scroll(
+                self.koleksiyon, limit=parca, offset=sonraki,
+                with_payload=["goruntu_id"], with_vectors=False)
+            sonuc.update(p.payload["goruntu_id"] for p in noktalar)
+            if sonraki is None:
+                return sonuc
+
+    def esitleme_raporu(self, beklenen: Iterable[str]) -> dict:
+        # beklenen: PostgreSQL'deki goruntu_id'ler. Iki taraf ayniysa tutarli=True
+        b, q = set(beklenen), self.kimlikler()
+        eksik, fazla = sorted(b - q), sorted(q - b)
+        return {"beklenen": len(b), "qdrant": len(q), "eksik": eksik,
+                "fazla": fazla, "tutarli": not eksik and not fazla}
+
     @korumali
     def say(self, kopyalar_dahil: bool = False) -> int:
         # Varsayilan: aranabilir (kopyasiz) kayit. Yonetici istatistigi (FR-56): True

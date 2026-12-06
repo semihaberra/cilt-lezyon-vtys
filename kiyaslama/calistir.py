@@ -1,6 +1,7 @@
 # FR-54, FR-71, NFR-26, DBR-120 - DBR-128: kiyaslama testlerini tek komutla kosar
-# Kullanim:  python kiyaslama/calistir.py             (varsayilan: 100000 vektor)
+# Kullanim:  python kiyaslama/calistir.py             (varsayilan: 100000 yer tutucu vektor)
 #            python kiyaslama/calistir.py 100000 500000
+#            python kiyaslama/calistir.py gercek      (gercek vektorler, lezyon bazli hold-out)
 import csv
 import hashlib
 import os
@@ -27,10 +28,25 @@ K_DOGRU = 100
 ISINMA = 50
 TEKRAR = 3                  # NFR-33: her olcum 3 tekrar
 EF_DEGERLERI = (16, 40, 128)
-SISTEMLER = ("qdrant", "qdrant_int8")   # pgvector, Nehir'in deposu hazir olunca eklenecek
-GERCEK_DOSYA = "veri/gercek/vektorler_clip.npy"   # Semiha'nin dosyasi
-KIMLIK_DOSYASI = "veri/gercek/kimlikler.csv"
-VERI = "clip" if os.path.exists(GERCEK_DOSYA) else "rastgele_yer_tutucu"
+SISTEMLER = ("qdrant", "qdrant_int8", "qdrant_int8_os2", "qdrant_int8_os3")   # pgvector, Nehir'in deposu hazir olunca eklenecek
+OVERSAMPLING = {"qdrant_int8_os2": 2.0, "qdrant_int8_os3": 3.0}   # INT8 + yeniden puanlama icin aday carpani
+
+
+def ilk_var(adaylar):
+    # Dosya yeni yolda (veri/vektorler/) ya da eski yolda (veri/gercek/) olabilir
+    for y in adaylar:
+        if os.path.exists(y):
+            return y
+    return None
+
+
+GERCEK_DOSYA = ilk_var(["veri/vektorler/vektorler_clip.npy",
+                        "veri/gercek/vektorler_clip.npy"])   # Semiha'nin dosyasi
+KIMLIK_DOSYASI = ilk_var(["veri/vektorler/kimlikler.csv",
+                          "veri/gercek/kimlikler.csv"])
+UST_VERI = "veri/ust_veri.parquet"
+VERI_SENTETIK = "clip" if GERCEK_DOSYA else "rastgele_yer_tutucu"
+VERI = VERI_SENTETIK        # "gercek" modunda clip_holdout olur
 KLASOR = "veri/kiyaslama"
 SONUC = "kiyaslama/sonuclar"
 BASLIK = ["sistem", "veri", "n", "ef_search", "tekrar", "recall_at_10",
@@ -63,15 +79,37 @@ def normalize(v):
 
 
 def gercek_vektorler():
-    if os.path.exists(GERCEK_DOSYA):
+    if GERCEK_DOSYA:
         v = np.load(GERCEK_DOSYA).astype("float32")
         kim = pd.read_csv(KIMLIK_DOSYASI)["goruntu_id"]
-        ust = pd.read_parquet("veri/ust_veri.parquet").set_index("goruntu_id")
+        ust = pd.read_parquet(UST_VERI).set_index("goruntu_id")
         kopya = ust.loc[kim, "kopya_mi"].to_numpy(dtype=bool)
         print(f"Gercek vektor: {len(v)} -> kopyalar haric {int((~kopya).sum())}")
         return v[~kopya]
     rng = np.random.default_rng(TOHUM)
     return normalize(rng.standard_normal((33126, DIM), dtype=np.float32))
+
+
+def holdout_ayir(v, kim, ust, n_sorgu=N_SORGU, tohum=TOHUM):
+    # Lezyon bazli hold-out (DBR-118): sorgu lezyonlarinin TUM goruntuleri veriden
+    # cikarilir, boylece sorgunun ayni lezyondan kardesi sonuclara sizmaz.
+    # v: (N, DIM) vektorler, kim: goruntu_id sirasi, ust: ust_veri (goruntu_id indeksli)
+    ust = ust.loc[kim]
+    kopya = ust["kopya_mi"].to_numpy(dtype=bool)
+    v, ust = normalize(v[~kopya].astype("float32")), ust[~kopya]
+    lez = ust["lezyon_id"].astype(object).to_numpy().copy()
+    bos = pd.isna(lez)
+    lez[bos] = ust.index.to_numpy()[bos]           # lezyon_id yoksa goruntu kendi lezyonu
+    lez = np.array([str(x) for x in lez])
+    benzersiz = np.unique(lez)                     # sirali -> tohumla tekrarlanabilir
+    rng = np.random.default_rng(tohum)
+    secilen = rng.choice(benzersiz, n_sorgu, replace=False)
+    ilk = pd.Series(np.arange(len(lez))).groupby(lez).first()   # lezyonun ilk goruntusu
+    sorgu_i = ilk.loc[secilen].to_numpy()
+    veri_maske = ~np.isin(lez, secilen)
+    print(f"Hold-out: {len(v)} kopyasiz goruntu, {len(benzersiz)} lezyon -> "
+          f"{n_sorgu} sorgu lezyonu cikarildi, veride {int(veri_maske.sum())} kaldi")
+    return v[veri_maske], v[sorgu_i]
 
 
 def dogru_komsular(veri, sorgu, k=K_DOGRU, parca=100):
@@ -85,7 +123,28 @@ def dogru_komsular(veri, sorgu, k=K_DOGRU, parca=100):
     return np.vstack(sonuc)
 
 
+def holdout_hazirla():
+    yol = f"{KLASOR}/{VERI}"
+    adlar = ("veri", "sorgu", "dogru")
+    if all(os.path.exists(f"{yol}_{a}.npy") for a in adlar):
+        return [np.load(f"{yol}_{a}.npy") for a in adlar]
+    if not GERCEK_DOSYA:
+        sys.exit("Gercek vektor dosyasi bulunamadi (veri/vektorler/vektorler_clip.npy)")
+    v = np.load(GERCEK_DOSYA)
+    kim = pd.read_csv(KIMLIK_DOSYASI)["goruntu_id"]
+    ust = pd.read_parquet(UST_VERI).set_index("goruntu_id")
+    veri, sorgu = holdout_ayir(v, kim, ust)
+    dogru = dogru_komsular(veri, sorgu)
+    os.makedirs(KLASOR, exist_ok=True)
+    for a, x in zip(adlar, (veri, sorgu, dogru)):
+        np.save(f"{yol}_{a}.npy", x)
+    return veri, sorgu, dogru
+
+
 def veri_hazirla(n):
+    if n == "gercek":
+        return holdout_hazirla()
+    n = int(n)
     yol = f"{KLASOR}/{VERI}_{n}"
     adlar = ("veri", "sorgu", "dogru")
     if all(os.path.exists(f"{yol}_{a}.npy") for a in adlar):
@@ -111,13 +170,13 @@ def ozet(veri):
     return hashlib.sha1(np.ascontiguousarray(veri).data).hexdigest()[:8]
 
 def koleksiyon_hazirla(sistem, veri):
-    ad = f"kiyas_{VERI}_{len(veri)}_{ozet(veri)}" + ("_int8" if sistem == "qdrant_int8" else "")
+    ad = f"kiyas_{VERI}_{len(veri)}_{ozet(veri)}" + ("_int8" if sistem.startswith("qdrant_int8") else "")
     if c.collection_exists(ad):
         if c.count(ad, exact=True).count == len(veri):
             return ad, None
         c.delete_collection(ad)
     kuantum = None
-    if sistem == "qdrant_int8":      # DBR-113
+    if sistem.startswith("qdrant_int8"):      # DBR-113 (oversampling varyantlari ayni koleksiyonu kullanir)
         kuantum = m.ScalarQuantization(scalar=m.ScalarQuantizationConfig(
             type=m.ScalarType.INT8, always_ram=True))
     c.create_collection(
@@ -139,9 +198,9 @@ def koleksiyon_hazirla(sistem, veri):
 
 def olc(ad, ef, sorgu, dogru, sistem):
     ayar = m.SearchParams(hnsw_ef=ef)
-    if sistem == "qdrant_int8":
-        ayar = m.SearchParams(hnsw_ef=ef,
-                              quantization=m.QuantizationSearchParams(rescore=True))
+    if sistem.startswith("qdrant_int8"):
+        ayar = m.SearchParams(hnsw_ef=ef, quantization=m.QuantizationSearchParams(
+            rescore=True, oversampling=OVERSAMPLING.get(sistem)))
     for q in sorgu[:ISINMA]:                          # isinma (sicak olcum)
         c.query_points(ad, query=q.tolist(), limit=K, search_params=ayar)
     sureler, recaller = [], []
@@ -166,6 +225,7 @@ def biten_olcumler(yol):
 
 def calistir(n):
     veri, sorgu, dogru = veri_hazirla(n)
+    n = len(veri)                                     # gercek modda veri sayisi
     os.makedirs(SONUC, exist_ok=True)
     yol = f"{SONUC}/kiyaslama_{VERI}_{n}.csv"
     biten = biten_olcumler(yol)                       # kaldigi yerden devam
@@ -186,7 +246,9 @@ def calistir(n):
                         ad, olusturma = koleksiyon_hazirla(sistem, veri)
                     rec, ort, p95, p99, qps = olc(ad, ef, sorgu, dogru, sistem)
                     simdi = bellek()
-                    if bellek_b is None and taban is not None and simdi is not None:
+                    # oversampling varyantlari hazir koleksiyonu kullanir, bellek farki anlamsiz olur
+                    if (sistem not in OVERSAMPLING and bellek_b is None
+                            and taban is not None and simdi is not None):
                         bellek_b = simdi - taban
                     if disk_b is None:
                         disk_b = disk(ad)                 # sorgulardan sonra, gecici dosyalar temizlenince
@@ -202,6 +264,7 @@ def calistir(n):
 
 
 if __name__ == "__main__":
-    for n in sys.argv[1:] or ["100000"]:
-        calistir(int(n))
+    for arg in sys.argv[1:] or ["100000"]:
+        VERI = "clip_holdout" if arg == "gercek" else VERI_SENTETIK
+        calistir(arg)
     subprocess.run([sys.executable, "kiyaslama/grafik.py"], check=False)

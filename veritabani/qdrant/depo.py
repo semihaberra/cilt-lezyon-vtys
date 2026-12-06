@@ -196,6 +196,61 @@ class QdrantDeposu(VakaDeposu):
         return {"beklenen": len(b), "qdrant": len(q), "eksik": eksik,
                 "fazla": fazla, "tutarli": not eksik and not fazla}
 
+    def _kopyasiz(self) -> m.Filter:
+        return m.Filter(must_not=[m.FieldCondition(
+            key="kopya_mi", match=m.MatchValue(value=True))])
+
+    @staticmethod
+    def _cift(a: dict, b: dict, benzerlik: float) -> dict:
+        x, y = sorted((a["goruntu_id"], b["goruntu_id"]))
+        return {"goruntu_a": x, "goruntu_b": y, "benzerlik": float(benzerlik),
+                "ayni_lezyon": a["lezyon_id"] == b["lezyon_id"]}
+
+    @korumali
+    def olasi_kopya_ornek(self, model: str = "clip", ornek: int = 1000,
+                          komsu: int = 3, esik: float = 0.98) -> list[dict]:
+        # DBR-99 (hizli yol): Qdrant'in yerleske uzaklik matrisi islevi. `ornek` rastgele
+        # nokta secilir, her birinin en yakin `komsu` komsusu alinir; esik ustu ciftler doner.
+        r = self.c.search_matrix_pairs(self.koleksiyon, query_filter=self._kopyasiz(),
+                                       sample=ornek, limit=komsu, using=model)
+        ciftler = [p for p in r.pairs if p.score >= esik]
+        kimlikler = list({str(i) for p in ciftler for i in (p.a, p.b)})
+        if not kimlikler:
+            return []
+        ozet = {str(p.id): p.payload for p in self.c.retrieve(
+            self.koleksiyon, ids=kimlikler, with_payload=["goruntu_id", "lezyon_id"])}
+        sonuc = {}
+        for p in ciftler:
+            c = self._cift(ozet[str(p.a)], ozet[str(p.b)], p.score)
+            sonuc[(c["goruntu_a"], c["goruntu_b"])] = c
+        return sorted(sonuc.values(), key=lambda c: -c["benzerlik"])
+
+    @korumali
+    def olasi_kopyalar(self, model: str = "clip", esik: float = 0.98,
+                       parca: int = 256) -> list[dict]:
+        # DBR-99 (tum arsiv): her kayit icin toplu en yakin komsu sorgusu. Kopya
+        # isaretli (kopya_mi) kayitlar dahil edilmez; ayni cift bir kez raporlanir.
+        sonuc, sonraki = {}, None
+        while True:
+            noktalar, sonraki = self.c.scroll(
+                self.koleksiyon, limit=parca, offset=sonraki,
+                scroll_filter=self._kopyasiz(),
+                with_payload=["goruntu_id", "lezyon_id"], with_vectors=[model])
+            if noktalar:
+                yanit = self.c.query_batch_points(self.koleksiyon, requests=[
+                    m.QueryRequest(query=p.vector[model] if isinstance(p.vector, dict)
+                                   else p.vector, using=model, limit=3,
+                                   filter=self._kopyasiz(), score_threshold=esik,
+                                   with_payload=["goruntu_id", "lezyon_id"])
+                    for p in noktalar])
+                for p, y in zip(noktalar, yanit):
+                    for h in y.points:
+                        if h.payload["goruntu_id"] != p.payload["goruntu_id"]:
+                            c = self._cift(p.payload, h.payload, h.score)
+                            sonuc[(c["goruntu_a"], c["goruntu_b"])] = c
+            if sonraki is None:
+                return sorted(sonuc.values(), key=lambda c: -c["benzerlik"])
+
     @korumali
     def say(self, kopyalar_dahil: bool = False) -> int:
         # Varsayilan: aranabilir (kopyasiz) kayit. Yonetici istatistigi (FR-56): True

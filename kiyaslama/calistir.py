@@ -28,13 +28,16 @@ K_DOGRU = 100
 ISINMA = 50
 TEKRAR = 3                  # NFR-33: her olcum 3 tekrar
 EF_DEGERLERI = (16, 40, 128, 256)
-SISTEMLER = ("qdrant", "qdrant_m32", "qdrant_int8", "qdrant_int8_os2", "qdrant_int8_os3")   # pgvector, Nehir'in deposu hazir olunca eklenecek
+SISTEMLER = ("qdrant", "qdrant_m32", "qdrant_int8", "qdrant_int8_os2", "qdrant_int8_os3",
+             "qdrant_int8_disk")   # pgvector, Nehir'in deposu hazir olunca eklenecek
 # Buyuk olcekte (>= BUYUK_ESIK vektor) sure ve bellek icin sistem/ef listesi kisaltilir
 BUYUK_ESIK = 500_000
-SISTEMLER_BUYUK = ("qdrant", "qdrant_int8_os3")
+SISTEMLER_BUYUK = ("qdrant", "qdrant_int8_os3", "qdrant_int8_disk")
 EF_BUYUK = (16, 40, 128)
 HNSW_M = {"qdrant_m32": 32}      # varsayilan m=16; ef_construct=64 sabit kalir
-OVERSAMPLING = {"qdrant_int8_os2": 2.0, "qdrant_int8_os3": 3.0}   # INT8 + yeniden puanlama icin aday carpani
+OVERSAMPLING = {"qdrant_int8_os2": 2.0, "qdrant_int8_os3": 3.0,
+                "qdrant_int8_disk": 3.0}   # disk varyanti os3 ile karsilastirilir
+ORIJINAL_DISKTE = {"qdrant_int8_disk"}     # orijinal vektorler diskte, nicelenmis kopya RAM'de
 
 
 def ilk_var(adaylar):
@@ -184,7 +187,8 @@ def ozet(veri):
 def koleksiyon_hazirla(sistem, veri):
     ad = (f"kiyas_{VERI}_{len(veri)}_{ozet(veri)}"
           + ("_int8" if sistem.startswith("qdrant_int8") else "")
-          + ("_m32" if sistem == "qdrant_m32" else ""))
+          + ("_m32" if sistem == "qdrant_m32" else "")
+          + ("_disk" if sistem in ORIJINAL_DISKTE else ""))
     if c.collection_exists(ad):
         if c.count(ad, exact=True).count == len(veri):
             return ad, None
@@ -195,7 +199,8 @@ def koleksiyon_hazirla(sistem, veri):
             type=m.ScalarType.INT8, always_ram=True))
     c.create_collection(
         ad,
-        vectors_config=m.VectorParams(size=DIM, distance=m.Distance.COSINE),
+        vectors_config=m.VectorParams(size=DIM, distance=m.Distance.COSINE,
+                                      on_disk=sistem in ORIJINAL_DISKTE),
         hnsw_config=m.HnswConfigDiff(m=HNSW_M.get(sistem, 16), ef_construct=64),
         optimizers_config=m.OptimizersConfigDiff(indexing_threshold=0),
         quantization_config=kuantum,

@@ -29,6 +29,10 @@ ISINMA = 50
 TEKRAR = 3                  # NFR-33: her olcum 3 tekrar
 EF_DEGERLERI = (16, 40, 128, 256)
 SISTEMLER = ("qdrant", "qdrant_m32", "qdrant_int8", "qdrant_int8_os2", "qdrant_int8_os3")   # pgvector, Nehir'in deposu hazir olunca eklenecek
+# Buyuk olcekte (>= BUYUK_ESIK vektor) sure ve bellek icin sistem/ef listesi kisaltilir
+BUYUK_ESIK = 500_000
+SISTEMLER_BUYUK = ("qdrant", "qdrant_int8_os3")
+EF_BUYUK = (16, 40, 128)
 HNSW_M = {"qdrant_m32": 32}      # varsayilan m=16; ef_construct=64 sabit kalir
 OVERSAMPLING = {"qdrant_int8_os2": 2.0, "qdrant_int8_os3": 3.0}   # INT8 + yeniden puanlama icin aday carpani
 
@@ -237,6 +241,9 @@ def calistir(n):
     veri, sorgu, dogru = veri_hazirla(n)
     n = len(veri)                                     # gercek modda veri sayisi
     os.makedirs(SONUC, exist_ok=True)
+    buyuk = n >= BUYUK_ESIK
+    sistemler = SISTEMLER_BUYUK if buyuk else SISTEMLER
+    efler = EF_BUYUK if buyuk else EF_DEGERLERI
     yol = f"{SONUC}/kiyaslama_{VERI}_{n}.csv"
     biten = biten_olcumler(yol)                       # kaldigi yerden devam
     yeni = not os.path.exists(yol)
@@ -244,11 +251,11 @@ def calistir(n):
         w = csv.writer(f)
         if yeni:
             w.writerow(BASLIK)
-        for sistem in SISTEMLER:
+        for sistem in sistemler:
             ad = None
             olusturma = disk_b = bellek_b = None
             taban = bellek()                          # koleksiyon kurulmadan once
-            for ef in EF_DEGERLERI:
+            for ef in efler:
                 for t in range(1, TEKRAR + 1):
                     if (sistem, ef, t) in biten:
                         continue

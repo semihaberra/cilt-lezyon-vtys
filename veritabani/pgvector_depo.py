@@ -18,11 +18,43 @@ load_dotenv()
 
 class PgvectorDeposu(VakaDeposu):
 
-    def __init__(self, dsn: str | None = None):
+    def __init__(
+        self,
+        dsn: str | None = None,
+        *,
+        ef_search: int = 40,
+        probes: int = 10,
+        iterative_scan: bool = True,
+        halfvec: bool = False,
+        exact_search: bool = False
+    ):
+
+        if type(ef_search) is not int or not 1 <= ef_search <= 1000:
+            raise ValueError("Gecersiz ef_search degeri.")
+
+        if type(probes) is not int or not 1 <= probes <= 32768:
+            raise ValueError("Gecersiz probes degeri.")
+
+        if not all(type(v) is bool for v in (
+            iterative_scan, halfvec, exact_search
+        )):
+            raise ValueError("Arama ayarlari boolean olmali.")
+
+        if halfvec and exact_search:
+            raise ValueError(
+                "Tam hassasiyetli aramada halfvec kullanilamaz."
+            )
+
         self.dsn = dsn or os.getenv("POSTGRES_DSN")
         self.kopyalari_dahil = False
+        self.ef_search = ef_search
+        self.probes = probes
+        self.iterative_scan = iterative_scan
+        self.halfvec = halfvec
+        self.exact_search = exact_search
 
     def _baglan(self):
+
         baglanti = psycopg.connect(
             self.dsn or "",
             row_factory=dict_row
@@ -31,9 +63,42 @@ class PgvectorDeposu(VakaDeposu):
         try:
             register_vector(baglanti)
             return baglanti
+
         except Exception:
             baglanti.close()
             raise
+
+    def _arama_ayarlarini_uygula(self, cursor):
+
+        ayarlar = {
+            "hnsw.ef_search": str(self.ef_search),
+            "ivfflat.probes": str(self.probes),
+            "hnsw.iterative_scan": (
+                "strict_order"
+                if self.iterative_scan
+                else "off"
+            ),
+            "ivfflat.iterative_scan": (
+                "relaxed_order"
+                if self.iterative_scan
+                else "off"
+            ),
+            "plan_cache_mode": "force_custom_plan"
+        }
+
+        if self.exact_search:
+
+            ayarlar.update({
+                "enable_indexscan": "off",
+                "enable_indexonlyscan": "off"
+            })
+
+        for ad, deger in ayarlar.items():
+
+            cursor.execute(
+                "SELECT set_config(%s, %s, TRUE)",
+                (ad, deger)
+            )
 
     def _ara(
         self,
@@ -41,7 +106,7 @@ class PgvectorDeposu(VakaDeposu):
         model: str,
         k: int,
         filtre: Filtre,
-        gruplu: bool = False,
+        gruplu: bool = False
     ) -> list[Sonuc]:
 
         if k <= 0:
@@ -62,6 +127,8 @@ class PgvectorDeposu(VakaDeposu):
         with self._baglan() as baglanti:
             with baglanti.cursor() as cursor:
 
+                self._arama_ayarlarini_uygula(cursor)
+
                 cursor.execute("""
                     SELECT model_id, vektor_boyutu
                     FROM model
@@ -80,12 +147,12 @@ class PgvectorDeposu(VakaDeposu):
                 if len(q) != model_bilgisi["vektor_boyutu"]:
                     raise ValueError("Vektor boyutu uyumsuz.")
 
+                if self.halfvec and len(q) != 512:
+                    raise ValueError("Halfvec boyutu 512 olmali.")
+
                 kosullar = [
                     "v.model_id = %(model_id)s"
                 ]
-
-                if not self.kopyalari_dahil:
-                    kosullar.append("g.kopya_mi = FALSE")
 
                 parametreler = {
                     "q": q,
@@ -93,19 +160,27 @@ class PgvectorDeposu(VakaDeposu):
                     "k": k
                 }
 
+                if not self.kopyalari_dahil:
+                    kosullar.append("g.kopya_mi = FALSE")
+
                 if filtre.yas_min is not None:
+
                     kosullar.append(
                         "g.yaklasik_yas >= %(yas_min)s"
                     )
+
                     parametreler["yas_min"] = filtre.yas_min
 
                 if filtre.yas_max is not None:
+
                     kosullar.append(
                         "g.yaklasik_yas <= %(yas_max)s"
                     )
+
                     parametreler["yas_max"] = filtre.yas_max
 
                 if filtre.cinsiyet:
+
                     cinsiyet = (
                         filtre.cinsiyet.strip()
                         .lower()
@@ -120,58 +195,70 @@ class PgvectorDeposu(VakaDeposu):
                     }
 
                     if cinsiyet in ["bilinmiyor", "unknown"]:
+
                         kosullar.append(
                             "g.cinsiyet_kod IS NULL"
                         )
 
                     elif cinsiyet in cinsiyet_sozlugu:
+
                         kosullar.append(
                             "g.cinsiyet_kod = %(cinsiyet)s"
                         )
+
                         parametreler["cinsiyet"] = (
                             cinsiyet_sozlugu[cinsiyet]
                         )
 
                     elif cinsiyet not in ["hepsi", "all"]:
+
                         raise ValueError(
                             "Gecersiz cinsiyet filtresi."
                         )
 
                 if filtre.bolge:
+
                     kosullar.append(
                         "(b.bolge_id = %(bolge)s "
                         "OR b.ad = %(bolge)s)"
                     )
+
                     parametreler["bolge"] = filtre.bolge
 
                 if filtre.teshisler:
+
                     kosullar.append(
                         "(t.teshis_id = ANY(%(teshisler)s) "
                         "OR t.ad = ANY(%(teshisler)s))"
                     )
+
                     parametreler["teshisler"] = filtre.teshisler
 
                 if filtre.yalniz_bilinen:
+
                     kosullar.append(
                         "t.teshis_id <> %(bilinmeyen_teshis)s"
                     )
+
                     parametreler["bilinmeyen_teshis"] = "unknown"
 
                 if filtre.haric_lezyon:
+
                     kosullar.append(
                         "l.lezyon_id <> %(haric_lezyon)s"
                     )
+
                     parametreler["haric_lezyon"] = (
                         filtre.haric_lezyon
                     )
 
                 if filtre.haric_hasta:
+
                     kosullar.append(
                         "l.hasta_id IS DISTINCT FROM %(haric_hasta)s"
                     )
-                    parametreler["haric_hasta"] = (
-                        filtre.haric_hasta
-                    )
+
+                    parametreler["haric_hasta"] = filtre.haric_hasta
 
                 esik = (
                     filtre.min_benzerlik
@@ -180,6 +267,7 @@ class PgvectorDeposu(VakaDeposu):
                 )
 
                 if not 0 <= esik <= 1:
+
                     raise ValueError(
                         "Benzerlik esigi 0-1 arasinda olmali."
                     )
@@ -191,6 +279,17 @@ class PgvectorDeposu(VakaDeposu):
                 parametreler["min_benzerlik"] = esik
 
                 where_sql = " AND ".join(kosullar)
+
+                if self.halfvec:
+
+                    uzaklik_sql = (
+                        "v.vektor::halfvec(512) "
+                        "<=> %(q)s::halfvec(512)"
+                    )
+
+                else:
+
+                    uzaklik_sql = "v.vektor <=> %(q)s"
 
                 temel_sorgu = f"""
                     SELECT
@@ -224,20 +323,20 @@ class PgvectorDeposu(VakaDeposu):
 
                     WHERE {where_sql}
 
-                    ORDER BY v.vektor <=> %(q)s
+                    ORDER BY {uzaklik_sql}
                 """
 
                 if gruplu:
+
                     parametreler["aday_limit"] = max(50, k * 5)
 
                     sorgu = f"""
-                        WITH adaylar AS (
+                        WITH adaylar AS MATERIALIZED (
                             {temel_sorgu}
                             LIMIT %(aday_limit)s
                         ),
                         tekil_lezyonlar AS (
-                            SELECT DISTINCT ON (lezyon_id)
-                                *
+                            SELECT DISTINCT ON (lezyon_id) *
                             FROM adaylar
                             ORDER BY
                                 lezyon_id,
@@ -251,18 +350,42 @@ class PgvectorDeposu(VakaDeposu):
                     """
 
                 else:
+
+                    parametreler["aday_limit"] = (
+                        max(50, k * 5)
+                        if self.halfvec
+                        else k
+                    )
+
                     sorgu = f"""
-                        {temel_sorgu}
+                        WITH adaylar AS MATERIALIZED (
+                            {temel_sorgu}
+                            LIMIT %(aday_limit)s
+                        )
+                        SELECT *
+                        FROM adaylar
+                        ORDER BY benzerlik DESC, goruntu_id
                         LIMIT %(k)s
                     """
 
-                cursor.execute(sorgu, parametreler)
+                cursor.execute(
+                    sorgu,
+                    parametreler,
+                    prepare=False
+                )
 
                 satirlar = cursor.fetchall()
 
                 if gruplu and len(satirlar) < k:
+
                     parametreler["aday_limit"] = None
-                    cursor.execute(sorgu, parametreler)
+
+                    cursor.execute(
+                        sorgu,
+                        parametreler,
+                        prepare=False
+                    )
+
                     satirlar = cursor.fetchall()
 
                 return [
@@ -275,14 +398,11 @@ class PgvectorDeposu(VakaDeposu):
         vektor: Sequence[float],
         model: str,
         k: int,
-        filtre: Filtre,
+        filtre: Filtre
     ) -> list[Sonuc]:
 
         return self._ara(
-            vektor,
-            model,
-            k,
-            filtre,
+            vektor, model, k, filtre,
             gruplu=False
         )
 
@@ -291,14 +411,11 @@ class PgvectorDeposu(VakaDeposu):
         vektor: Sequence[float],
         model: str,
         k: int,
-        filtre: Filtre,
+        filtre: Filtre
     ) -> list[Sonuc]:
 
         return self._ara(
-            vektor,
-            model,
-            k,
-            filtre,
+            vektor, model, k, filtre,
             gruplu=True
         )
 
@@ -392,6 +509,7 @@ class PgvectorDeposu(VakaDeposu):
             deger = deger.item()
 
         if isinstance(deger, str):
+
             deger = deger.strip()
 
             if not deger:
@@ -403,6 +521,7 @@ class PgvectorDeposu(VakaDeposu):
     def _biriktir(tablo, kimlik, degerler):
 
         if kimlik not in tablo:
+
             tablo[kimlik] = degerler
             return
 
@@ -412,6 +531,7 @@ class PgvectorDeposu(VakaDeposu):
         for a, b in zip(eski, degerler):
 
             if a is not None and b is not None and a != b:
+
                 raise ValueError(
                     f"Celiskili ust veri: {kimlik}"
                 )
@@ -444,6 +564,7 @@ class PgvectorDeposu(VakaDeposu):
         """) as copy:
 
             for kimlik, degerler in kayitlar.items():
+
                 copy.write_row((kimlik, *degerler))
 
         cursor.execute(f"""
@@ -475,6 +596,7 @@ class PgvectorDeposu(VakaDeposu):
         celiski = cursor.fetchone()
 
         if celiski:
+
             raise ValueError(
                 f"{tablo} tablosunda celiski: "
                 f"{celiski['kimlik']}"
@@ -511,6 +633,7 @@ class PgvectorDeposu(VakaDeposu):
                     len(model_satirlari) != 2
                     or set(modeller) != {"clip", "biomedclip"}
                 ):
+
                     raise ValueError(
                         "CLIP ve BiomedCLIP modelleri "
                         "once model tablosuna eklenmelidir."
@@ -561,55 +684,63 @@ class PgvectorDeposu(VakaDeposu):
                             gid, lid, tid, kaynak, yol,
                             veri.get("teshis")
                         ]):
+
                             raise ValueError(
                                 f"Eksik zorunlu alan: {gid}"
                             )
 
                         if gid in goruntuler:
+
                             raise ValueError(
                                 f"Tekrarlanan goruntu: {gid}"
                             )
 
                         if kaynak not in [
-                            "isic2020",
-                            "ham10000"
+                            "isic2020", "ham10000"
                         ]:
+
                             raise ValueError(
                                 f"Gecersiz veri seti: {gid}"
                             )
 
                         if kaynak == "isic2020" and not hid:
+
                             raise ValueError(
                                 f"Hasta kimligi eksik: {gid}"
                             )
 
                         if yas is not None:
+
                             yas = float(yas)
 
                             if not 0 <= yas <= 120:
+
                                 raise ValueError(
                                     f"Gecersiz yas: {gid}"
                                 )
 
                         if cinsiyet in [
-                            "unknown",
-                            "bilinmiyor"
+                            "unknown", "bilinmiyor"
                         ]:
+
                             cinsiyet = None
 
                         if cinsiyet not in [
                             None, "male", "female"
                         ]:
+
                             raise ValueError(
                                 f"Gecersiz cinsiyet: {gid}"
                             )
 
                         if not isinstance(kotu_huylu, bool):
+
                             raise ValueError(
                                 f"Gecersiz kotu huylu bilgisi: {gid}"
                             )
 
                         if not isinstance(kopya_mi, bool):
+
                             raise ValueError(
                                 f"Gecersiz kopya bilgisi: {gid}"
                             )
@@ -619,6 +750,7 @@ class PgvectorDeposu(VakaDeposu):
                             or (not kopya_mi and asil_id)
                             or asil_id == gid
                         ):
+
                             raise ValueError(
                                 f"Gecersiz kopya eslesmesi: {gid}"
                             )
@@ -627,11 +759,13 @@ class PgvectorDeposu(VakaDeposu):
                             "dosya_var" in veri
                             and veri["dosya_var"] is not True
                         ):
+
                             raise ValueError(
                                 f"Goruntu dosyasi eksik: {gid}"
                             )
 
                         if hid:
+
                             self._biriktir(
                                 hastalar,
                                 hid,
@@ -650,6 +784,7 @@ class PgvectorDeposu(VakaDeposu):
                         if bid:
 
                             if not veri.get("bolge"):
+
                                 raise ValueError(
                                     f"Bolge adi eksik: {gid}"
                                 )
@@ -686,6 +821,7 @@ class PgvectorDeposu(VakaDeposu):
                         vektorler = kayit.get("vektorler") or {}
 
                         if set(vektorler) != set(modeller):
+
                             raise ValueError(
                                 f"Iki modelin vektoru gerekli: {gid}"
                             )
@@ -703,6 +839,7 @@ class PgvectorDeposu(VakaDeposu):
                                 v.shape != (boyut,)
                                 or not np.all(np.isfinite(v))
                             ):
+
                                 raise ValueError(
                                     f"Gecersiz vektor: {gid}/{ad}"
                                 )
@@ -712,6 +849,7 @@ class PgvectorDeposu(VakaDeposu):
                                 1.0,
                                 atol=1e-3
                             ):
+
                                 raise ValueError(
                                     f"Normalize olmayan vektor: "
                                     f"{gid}/{ad}"
@@ -787,6 +925,7 @@ class PgvectorDeposu(VakaDeposu):
                 )
 
                 if goruntuler:
+
                     cursor.execute("""
                         SELECT g.goruntu_id
                         FROM _yukle_goruntu g
@@ -801,6 +940,7 @@ class PgvectorDeposu(VakaDeposu):
                     """)
 
                     if cursor.fetchone():
+
                         raise ValueError(
                             "Gecersiz asil goruntu kaydi."
                         )

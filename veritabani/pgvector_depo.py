@@ -11,12 +11,13 @@ from psycopg.rows import dict_row
 from typing import Any, Iterable, Sequence
 
 from veritabani.depo import VakaDeposu, Filtre, Sonuc
+from veritabani.pgvector_islemler import PgvectorIslemleri
 
 
 load_dotenv()
 
 
-class PgvectorDeposu(VakaDeposu):
+class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
 
     def __init__(
         self,

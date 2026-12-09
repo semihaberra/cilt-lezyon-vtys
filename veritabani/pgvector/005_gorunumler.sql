@@ -16,10 +16,11 @@ WITH yas_verileri AS (
     SELECT
         CASE
             WHEN g.yaklasik_yas IS NULL THEN 'bilinmiyor'
-            WHEN g.yaklasik_yas < 18 THEN '0-17'
-            WHEN g.yaklasik_yas < 40 THEN '18-39'
+            WHEN g.yaklasik_yas < 20 THEN '0-19'
+            WHEN g.yaklasik_yas < 40 THEN '20-39'
             WHEN g.yaklasik_yas < 60 THEN '40-59'
-            ELSE '60+'
+            WHEN g.yaklasik_yas < 80 THEN '60-79'
+            ELSE '80+'
         END AS yas_grubu,
         l.kotu_huylu
     FROM goruntu g

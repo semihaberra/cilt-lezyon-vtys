@@ -1,5 +1,4 @@
 
-
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Sequence
@@ -15,6 +14,7 @@ class Filtre:
     haric_lezyon: str | None = None
     haric_hasta: str | None = None
     min_benzerlik: float | None = None
+    yalniz_bilinen: bool = False
 
 
 @dataclass

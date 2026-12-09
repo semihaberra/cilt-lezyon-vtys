@@ -151,6 +151,12 @@ class PgvectorDeposu(VakaDeposu):
                     )
                     parametreler["teshisler"] = filtre.teshisler
 
+                if filtre.yalniz_bilinen:
+                    kosullar.append(
+                        "t.teshis_id <> %(bilinmeyen_teshis)s"
+                    )
+                    parametreler["bilinmeyen_teshis"] = "unknown"
+
                 if filtre.haric_lezyon:
                     kosullar.append(
                         "l.lezyon_id <> %(haric_lezyon)s"
@@ -256,9 +262,7 @@ class PgvectorDeposu(VakaDeposu):
 
                 if gruplu and len(satirlar) < k:
                     parametreler["aday_limit"] = None
-
                     cursor.execute(sorgu, parametreler)
-
                     satirlar = cursor.fetchall()
 
                 return [
@@ -312,6 +316,71 @@ class PgvectorDeposu(VakaDeposu):
                 """, (kopyalar_dahil,))
 
                 return cursor.fetchone()["sayi"]
+
+    def secenekler(
+        self,
+        kod_sutunu: str,
+        ad_sutunu: str
+    ) -> dict[str, str]:
+
+        sorgular = {
+            ("cinsiyet_kod", "cinsiyet"): """
+                SELECT DISTINCT
+                    g.cinsiyet_kod AS kod,
+                    CASE g.cinsiyet_kod
+                        WHEN 'male' THEN 'erkek'
+                        WHEN 'female' THEN 'kadın'
+                    END AS ad
+                FROM goruntu g
+                WHERE (%s OR g.kopya_mi = FALSE)
+                  AND g.cinsiyet_kod IN ('male', 'female')
+                ORDER BY ad, kod
+            """,
+
+            ("bolge_kod", "bolge"): """
+                SELECT DISTINCT
+                    b.bolge_id AS kod,
+                    b.ad AS ad
+                FROM goruntu g
+                JOIN lezyon l
+                    ON g.lezyon_id = l.lezyon_id
+                JOIN anatomik_bolge b
+                    ON l.bolge_id = b.bolge_id
+                WHERE (%s OR g.kopya_mi = FALSE)
+                ORDER BY ad, kod
+            """,
+
+            ("teshis_kod", "teshis"): """
+                SELECT DISTINCT
+                    t.teshis_id AS kod,
+                    t.ad AS ad
+                FROM goruntu g
+                JOIN lezyon l
+                    ON g.lezyon_id = l.lezyon_id
+                JOIN teshis t
+                    ON l.teshis_id = t.teshis_id
+                WHERE (%s OR g.kopya_mi = FALSE)
+                ORDER BY ad, kod
+            """
+        }
+
+        sorgu = sorgular.get((kod_sutunu, ad_sutunu))
+
+        if sorgu is None:
+            raise ValueError("Gecersiz filtre secenegi.")
+
+        with self._baglan() as baglanti:
+            with baglanti.cursor() as cursor:
+
+                cursor.execute(
+                    sorgu,
+                    (self.kopyalari_dahil,)
+                )
+
+                return {
+                    satir["kod"]: satir["ad"]
+                    for satir in cursor.fetchall()
+                }
 
     @staticmethod
     def _temiz(deger):

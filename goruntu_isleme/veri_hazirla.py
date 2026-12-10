@@ -1,5 +1,9 @@
 """ISIC 2020 ve HAM10000 üst verilerini görüntü dosyalarıyla eşleştirir, ortak sütunlara getirir,
-ISIC'in kopya listesindeki görüntüleri işaretler ve veri/ust_veri.parquet dosyasını üretir.
+kopya listesindeki (goruntu_isleme/kopyalar.csv) görüntüleri işaretler ve veri/ust_veri.parquet
+dosyasını üretir.
+
+Kopya listesi kopya_listesi.py ile üretilir: ISIC'in resmi kopya listesi (425 çift) + vektör
+taramasıyla bulunup piksel düzeyinde doğrulanan ek çiftler (11 çift) = 436 kopya.
 
 Çalıştırma (proje klasöründen):  python -m goruntu_isleme.veri_hazirla
 """
@@ -12,6 +16,7 @@ from goruntu_isleme.sozlukler import (
 )
 
 VERI = Path("veri")
+KOPYA_LISTESI = Path(__file__).resolve().parent / "kopyalar.csv"
 
 
 def isic2020_hazirla() -> pd.DataFrame:
@@ -61,15 +66,31 @@ def ham10000_hazirla() -> pd.DataFrame:
     })
 
 
-def kopya_isaretle(ust: pd.DataFrame) -> pd.DataFrame:
-    """ISIC'in kopya listesindeki her çiftin ikinci görüntüsünü kopya olarak işaretler.
+def kopya_listesini_oku() -> pd.DataFrame:
+    """goruntu_isleme/kopyalar.csv dosyasını okur (sütunlar: goruntu_id, asil_id, kaynak)."""
+    kopya = pd.read_csv(KOPYA_LISTESI, dtype=str)
+    eksik = {"goruntu_id", "asil_id", "kaynak"} - set(kopya.columns)
+    if eksik:
+        raise ValueError(f"{KOPYA_LISTESI.name} dosyasında eksik sütun: {sorted(eksik)}")
+    return kopya
 
-    Çiftin ilk görüntüsü asıl kabul edilir. Kopyalar silinmez ve kaynak değerleri değiştirilmez;
-    yalnızca benzer vaka aramasında ve değerlendirmede kullanılmamaları için işaretlenir.
+
+def kopya_isaretle(ust: pd.DataFrame) -> pd.DataFrame:
+    """Kopya listesindeki her görüntüyü kopya olarak işaretler ve asıl görüntüsünü yazar.
+
+    Her çiftte ilk görüntü asıl, ikincisi kopya kabul edilir (kural kopya_listesi.py'de uygulanır).
+    Kopyalar silinmez ve kaynak değerleri değiştirilmez; yalnızca benzer vaka aramasında ve
+    değerlendirmede kullanılmamaları için işaretlenir.
     """
-    kopya = pd.read_csv(VERI / "ISIC_2020_Training_Duplicates.csv")
-    kopya = kopya.apply(lambda s: s.str.replace(".jpg", "", regex=False))
-    asil = dict(zip(kopya["image_name_2"], kopya["image_name_1"]))
+    kopya = kopya_listesini_oku()
+
+    # Listedeki her kimlik veri setinde bulunmalı; yoksa sessizce atlanmasın, hata versin
+    bilinen = set(ust["goruntu_id"])
+    bilinmeyen = sorted((set(kopya["goruntu_id"]) | set(kopya["asil_id"])) - bilinen)
+    if bilinmeyen:
+        raise ValueError(f"Kopya listesinde veri setinde olmayan {len(bilinmeyen)} kimlik var: {bilinmeyen[:10]}")
+
+    asil = dict(zip(kopya["goruntu_id"], kopya["asil_id"]))
     ust["kopya_asil_id"] = ust["goruntu_id"].map(asil)  # kopyaysa asıl görüntünün kimliği, değilse boş
     ust["kopya_mi"] = ust["kopya_asil_id"].notna()
     return ust
@@ -85,10 +106,21 @@ def kontrol_et(ust: pd.DataFrame) -> None:
     for kod, tr in [("teshis_kod", "teshis"), ("bolge_kod", "bolge"), ("cinsiyet_kod", "cinsiyet")]:
         print(f"Çevrilemeyen {kod:13}:", list(ust.loc[ust[kod].notna() & ust[tr].isna(), kod].unique()))
     print()
-    print("Kopya olarak işaretlenen   :", ust["kopya_mi"].sum())                # 425'e yakın olmalı
-    asil_da_kopya = ust.loc[ust["kopya_mi"], "kopya_asil_id"].isin(ust.loc[ust["kopya_mi"], "goruntu_id"]).sum()
+
+    beklenen_kopya = len(kopya_listesini_oku())                                  # 436
+    kopya_sayisi = int(ust["kopya_mi"].sum())
+    asil_da_kopya = int(ust.loc[ust["kopya_mi"], "kopya_asil_id"].isin(ust.loc[ust["kopya_mi"], "goruntu_id"]).sum())
+    print("Kopya listesindeki satır   :", beklenen_kopya)
+    print("Kopya olarak işaretlenen   :", kopya_sayisi)                         # listeyle aynı olmalı (436)
+    print(ust.loc[ust["kopya_mi"], "veri_seti"].value_counts().to_string())
     print("Asılı da kopya olan        :", asil_da_kopya)                         # 0 olmalı
-    print("Aramada kullanılacak       :", (~ust["kopya_mi"]).sum())
+    print("Aramada kullanılacak       :", int((~ust["kopya_mi"]).sum()))        # 42705 olmalı
+
+    # Sayılar tutmazsa parquet yazılmasın
+    if kopya_sayisi != beklenen_kopya:
+        raise ValueError(f"İşaretlenen kopya sayısı ({kopya_sayisi}) listeyle ({beklenen_kopya}) tutmuyor.")
+    if asil_da_kopya != 0:
+        raise ValueError(f"Asılı da kopya olan {asil_da_kopya} görüntü var (kopya zinciri).")
     print()
     print("Kötü huylu görüntü sayısı:")
     print(ust.groupby("veri_seti")["kotu_huylu"].sum().to_string())

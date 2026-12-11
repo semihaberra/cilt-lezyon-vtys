@@ -5,10 +5,13 @@ import streamlit as st
 import json
 from kimlik import rol_gerekli
 from sahte_depo import SahteDepo, Filtre, VERI
-from sahte_paylasim import sorgu_kaydet
+from sahte_sorgu import sorgu_kaydet, sorgu_detayi
+from bilesenler import (sonuc_karti, ilgi_kutusu, ilgi_hatasi_goster,
+                        geri_bildirim_formu)
 from goruntu_isleme.kalite import denetle, GoruntuHatasi
 
 rol_gerekli("hekim")
+hekim = st.session_state["kullanici"]
 
 @st.cache_resource
 def depo_getir():
@@ -82,9 +85,16 @@ if dosya is not None:
             min_benzerlik=esik,
         )
         t0 = time.perf_counter()
-        st.session_state["sonuclar"] = depo.ara(None, model, k, filtre)
-        st.session_state["sure_ms"] = (time.perf_counter() - t0) * 1000
-        st.session_state["sorgu_id"] = sorgu_kaydet(st.session_state["kullanici"]["id"])
+        sonuclar = depo.ara(None, model, k, filtre)
+        sure_ms = (time.perf_counter() - t0) * 1000
+        st.session_state["sonuclar"] = sonuclar
+        st.session_state["sure_ms"] = sure_ms
+        # Arama ve sonuclari kaydedilir (gecmis, geri bildirim ve paylasim bu kayda baglanir)
+        try:
+            st.session_state["sorgu_id"] = sorgu_kaydet(None, hekim["id"], model, filtre,
+                                                        sonuclar, sure_ms, k)
+        except (ValueError, PermissionError):
+            st.session_state["sorgu_id"] = None
 
 # --- Sonuçlar (FR-03, FR-05, FR-30, FR-31, FR-33, FR-35, NFR-08) ---
 sonuclar = st.session_state.get("sonuclar")
@@ -107,16 +117,24 @@ if sonuclar is not None:
         color_discrete_map={"kötü huylu": "#d62728", "iyi huylu": "#1f77b4", "bilinmiyor": "lightgray"},
         labels={"teshis": "teşhis"}, title="Benzer vakaların teşhis dağılımı"))
 
+    sorgu_id = st.session_state.get("sorgu_id")
+    if sorgu_id is None:
+        st.warning("Arama kaydedilemedi; geri bildirim ve paylaşım bu arama için kullanılamıyor.")
+    ilgi_hatasi_goster()
+
     sutunlar = st.columns(5)
     for i, s in enumerate(sonuclar):
         with sutunlar[i % 5]:
             with st.container(border=True):
-                st.image(str(VERI / s.dosya_yolu))
-                etiket = " :red[● kötü huylu]" if s.kotu_huylu else ""
-                st.markdown(f"**{i + 1}. {s.teshis}**{etiket}")
-                st.caption(f"Benzerlik: {s.benzerlik:.2f}")
-                yas_metni = f"{int(s.yas)} yaş" if s.yas is not None else "yaş bilinmiyor"
-                st.write(f"{yas_metni} · {s.cinsiyet} · {s.bolge}")
-                st.caption(s.goruntu_id)
-    if st.button("Hastayla paylaş"):
-        st.switch_page("sayfalar/paylasim.py")
+                sonuc_karti(i + 1, s.goruntu_id, s.teshis, s.kotu_huylu, s.benzerlik,
+                            s.yas, s.cinsiyet, s.bolge, str(VERI / s.dosya_yolu))
+                if sorgu_id is not None:
+                    ilgi_kutusu(sorgu_id, hekim["id"], s.goruntu_id)
+
+    if sorgu_id is not None:
+        st.divider()
+        mevcut = sorgu_detayi(None, sorgu_id, hekim["id"])["geri_bildirim"]
+        geri_bildirim_formu(sorgu_id, hekim["id"], mevcut)
+        if st.button("Hastayla paylaş"):
+            st.session_state["paylasilacak"] = {"sorgu_id": sorgu_id, "sonuc_sayisi": len(sonuclar)}
+            st.switch_page("sayfalar/paylasim.py")

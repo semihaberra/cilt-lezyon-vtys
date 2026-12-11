@@ -20,6 +20,7 @@ else:
 
     if kullanici["rol"] == "hekim":              # FR-18
         sayfalar = [st.Page("sayfalar/arama.py", title="Benzer vaka ara"),
+                    st.Page("sayfalar/gecmis.py", title="Geçmiş aramalar"),
                     st.Page("sayfalar/paylasim.py", title="Paylaşımlar")]
     elif kullanici["rol"] == "hasta":
         sayfalar = [st.Page("sayfalar/hasta_ozet.py", title="Paylaşılan sonuçlar")]

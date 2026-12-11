@@ -21,14 +21,15 @@ st.title("Paylaşımlar")
 
 # --- Yeni paylasim ---
 st.subheader("Sonucu hastayla paylaş")
-sorgu_id = st.session_state.get("sorgu_id")
-sonuclar = st.session_state.get("sonuclar")
+# Arama ya da gecmis ekranindaki "Hastayla paylas" dugmesi bu bilgiyi birakir
+secim = st.session_state.get("paylasilacak")
 
-if sorgu_id is None or not sonuclar:
-    st.info("Paylaşmak için önce **Benzer vaka ara** ekranında arama yapın ve sonuçların "
+if secim is None:
+    st.info("Paylaşmak için **Benzer vaka ara** ya da **Geçmiş aramalar** ekranında bir aramanın "
             "altındaki **Hastayla paylaş** düğmesine basın.")
 else:
-    st.caption(f"Sorgu #{sorgu_id} · {len(sonuclar)} benzer vaka")
+    sorgu_id = secim["sorgu_id"]
+    st.caption(f"Sorgu #{sorgu_id} · {secim['sonuc_sayisi']} benzer vaka")
     with st.form("paylasim_formu"):
         eposta = st.text_input("Hastanın e-posta adresi (FR-57)")
         ad = st.text_input("Hastanın adı soyadı (isteğe bağlı)",

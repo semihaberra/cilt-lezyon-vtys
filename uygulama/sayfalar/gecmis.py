@@ -1,0 +1,71 @@
+"""Gecmis aramalar: hekim kendi aramalarini listeler, birini acip sonuclarini,
+ilgili vaka isaretlerini ve geri bildirimini gorur; isterse hastayla paylasir."""
+import pandas as pd
+import streamlit as st
+
+from kimlik import rol_gerekli
+from sahte_depo import VERI
+from sahte_sorgu import gecmis_sorgular, sorgu_detayi
+from bilesenler import (MODEL_ADLARI, filtre_ozeti, sonuc_karti, ilgi_kutusu,
+                        ilgi_hatasi_goster, geri_bildirim_formu)
+
+rol_gerekli("hekim")
+hekim = st.session_state["kullanici"]
+
+st.title("Geçmiş aramalar")
+
+try:
+    kayitlar = gecmis_sorgular(None, hekim["id"], limit=100)
+except (ValueError, PermissionError):
+    st.error("Geçmiş aramalar yüklenemedi. Lütfen tekrar deneyin.")
+    st.stop()
+
+if not kayitlar:
+    st.info("Henüz arama yapmadınız. Aramalarınız burada listelenecek.")
+    st.stop()
+
+tablo = pd.DataFrame([{
+    "Sorgu": f"#{r['sorgu_id']}",
+    "Zaman": r["zaman"].strftime("%d.%m.%Y %H:%M"),
+    "Model": MODEL_ADLARI.get(r["filtreler"].get("model"), r["filtreler"].get("model")),
+    "Sonuç": r["sonuc_sayisi"],
+    "Süre (ms)": round(float(r["yanit_suresi_ms"] or 0)),
+    "Filtreler": filtre_ozeti(r["filtreler"]),
+} for r in kayitlar])
+
+st.caption("Ayrıntısını görmek istediğiniz aramanın satırına tıklayın. En son 100 arama gösterilir.")
+olay = st.dataframe(tablo, hide_index=True, width="stretch",
+                    on_select="rerun", selection_mode="single-row")
+secili = olay.selection.rows
+if not secili:
+    st.stop()
+
+sorgu_id = kayitlar[secili[0]]["sorgu_id"]
+try:
+    detay = sorgu_detayi(None, sorgu_id, hekim["id"])
+except (ValueError, PermissionError):
+    st.error("Bu arama açılamadı.")
+    st.stop()
+
+st.subheader(f"Sorgu #{sorgu_id}")
+st.caption(filtre_ozeti(detay["sorgu"]["filtreler"]))
+st.warning("Bu sistem teşhis koymaz, karar destek amaçlıdır.")
+ilgi_hatasi_goster()
+
+sonuclar = detay["sonuclar"]
+if not sonuclar:
+    st.info("Bu aramada filtrelere uyan sonuç yoktu.")
+else:
+    sutunlar = st.columns(5)
+    for i, s in enumerate(sonuclar):
+        with sutunlar[i % 5]:
+            with st.container(border=True):
+                sonuc_karti(s["sira"], s["goruntu_id"], s["teshis"], s["kotu_huylu"], s["benzerlik"],
+                            s["yas"], s["cinsiyet"], s["bolge"], str(VERI / s["dosya_yolu"]))
+                ilgi_kutusu(sorgu_id, hekim["id"], s["goruntu_id"], s["ilgili_mi"])
+
+st.divider()
+geri_bildirim_formu(sorgu_id, hekim["id"], detay["geri_bildirim"])
+if sonuclar and st.button("Hastayla paylaş"):
+    st.session_state["paylasilacak"] = {"sorgu_id": sorgu_id, "sonuc_sayisi": len(sonuclar)}
+    st.switch_page("sayfalar/paylasim.py")

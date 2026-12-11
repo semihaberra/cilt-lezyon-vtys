@@ -8,6 +8,7 @@ from datetime import datetime
 
 import streamlit as st
 
+from sahte_sorgu import sorgu_sahibi
 from sahte_veri import KULLANICILAR
 
 
@@ -33,21 +34,11 @@ def _depo():
     # Sunucu acik kaldikca butun oturumlar ayni kayitlari gorur:
     # hekim paylasir, cikis yapar, hasta girip paylasimi gorur.
     return {
-        "sorgular": {},                  # sorgu_id -> hekim_id
         "paylasimlar": [],
         "davetliler": {},                # eposta -> {"id", "ad"}  (sifresi olmayan hasta hesaplari)
-        "sorgu_sayac": itertools.count(1),
         "paylasim_sayac": itertools.count(1),
         "kullanici_sayac": itertools.count(100),
     }
-
-
-def sorgu_kaydet(hekim_id):
-    """Arama yapilinca cagrilir. Gercekte Nehir'in sorgu kayit fonksiyonu sorgu_id dondurecek."""
-    d = _depo()
-    sorgu_id = next(d["sorgu_sayac"])
-    d["sorgular"][sorgu_id] = hekim_id
-    return sorgu_id
 
 
 def _kullanici_bul(eposta):
@@ -74,7 +65,7 @@ def paylasim_olustur(hekim_id, sorgu_id, hasta_eposta, hekim_notu=None,
                      kontrol_onerisi=None, hasta_ad_soyad=None):
     """008'deki paylasim_olustur ile ayni sira ve kontroller. paylasim_id dondurur."""
     d = _depo()
-    if d["sorgular"].get(sorgu_id) != hekim_id:
+    if sorgu_sahibi(sorgu_id) != hekim_id:
         raise PaylasimHatasi("Bu sorgu size ait değil, paylaşılamaz.")
 
     eposta = (hasta_eposta or "").strip().lower()

@@ -631,3 +631,31 @@ GRANT SELECT ON
 TO uygulama;
 
 COMMIT;
+
+-- DBR-85 RLS performans iyilestirmesi
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+
+ALTER POLICY klinik_okuma ON public.anatomik_bolge
+USING ((SELECT current_setting('app.rol', true) IN ('hekim', 'yonetici')));
+
+ALTER POLICY klinik_okuma ON public.goruntu
+USING ((SELECT current_setting('app.rol', true) IN ('hekim', 'yonetici')));
+
+ALTER POLICY klinik_okuma ON public.goruntu_vektoru
+USING ((SELECT current_setting('app.rol', true) IN ('hekim', 'yonetici')));
+
+ALTER POLICY klinik_okuma ON public.kaynak_hasta
+USING ((SELECT current_setting('app.rol', true) IN ('hekim', 'yonetici')));
+
+ALTER POLICY klinik_okuma ON public.lezyon
+USING ((SELECT current_setting('app.rol', true) IN ('hekim', 'yonetici')));
+
+ALTER POLICY klinik_okuma ON public.model
+USING ((SELECT current_setting('app.rol', true) IN ('hekim', 'yonetici')));
+
+ALTER POLICY klinik_okuma ON public.teshis
+USING ((SELECT current_setting('app.rol', true) IN ('hekim', 'yonetici')));
+
+COMMIT;

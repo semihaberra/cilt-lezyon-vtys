@@ -24,8 +24,7 @@ YAS_ETIKETLERI = ["0–19", "20–39", "40–59", "60–79", "80+"]
 @st.cache_data
 def veri_getir():
     df = pd.read_parquet(VERI / "ust_veri.parquet")
-    if "kopya_mi" in df.columns:                      # kopyalar raporlara girmez (DBR-45)
-        df = df[~df["kopya_mi"].fillna(False).astype(bool)]
+    df = df[~df["kopya_mi"].fillna(False).astype(bool)]   # kopyalar raporlara girmez (DBR-45)
     df = df.copy()
     df["kotu_huylu"] = df["kotu_huylu"].fillna(False).astype(bool)
     df["teshis"] = df["teshis"].fillna("bilinmiyor")
@@ -94,7 +93,7 @@ RAPORLAR = {
 def disa_aktar(tablo, ad):                            # FR-36
     st.markdown("**Dışa aktar**")
     c1, c2, c3 = st.columns(3)
-    c1.download_button("CSV", tablo.to_csv(index=False).encode("utf-8-sig"),
+    c1.download_button("CSV", tablo.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
                        f"{ad}.csv", "text/csv")
     c2.download_button("JSON", tablo.to_json(orient="records", force_ascii=False, indent=2).encode("utf-8"),
                        f"{ad}.json", "application/json")
@@ -114,6 +113,9 @@ try:
 except FileNotFoundError:
     st.error("Üst veri dosyası bulunamadı (veri/ust_veri.parquet). Veriyi indirip veri klasörüne koyun.")
     st.stop()
+except KeyError as e:
+    st.error(f"Üst veride gerekli sütun eksik: {e}. Güncel ust_veri.parquet'i indirin.")
+    st.stop()
 
 c1, c2, c3 = st.columns([2, 1, 1])
 secim = c1.selectbox("Rapor türü", list(RAPORLAR))
@@ -122,14 +124,15 @@ setler = c2.multiselect("Veri seti", list(VERI_SETLERI), default=list(VERI_SETLE
 c3.write("")
 yalniz_bilinen = c3.checkbox("Yalnızca teşhisi bilinenler")
 
+fonksiyon, dosya_adi = RAPORLAR[secim]
 d = df[df["veri_seti"].isin(setler)]
 if yalniz_bilinen:
     d = d[d["teshis_kod"] != "unknown"]
+if fonksiyon is hasta_basina_goruntu:
+    d = d.dropna(subset=["hasta_id"])                  # HAM10000'de hasta kimliği yok
 if d.empty:
-    st.warning("Seçimlere uyan kayıt yok. En az bir veri seti seçin.")
+    st.warning("Seçimlere uyan kayıt yok. Veri seti seçimini kontrol edin.")
     st.stop()
-
-fonksiyon, dosya_adi = RAPORLAR[secim]
 tablo, grafik = fonksiyon(d)
 adet = f"{len(d):,}".replace(",", ".")
 st.caption(f"{adet} görüntü üzerinden, kopyalar hariç")

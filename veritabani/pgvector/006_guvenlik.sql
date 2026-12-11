@@ -502,3 +502,132 @@ WITH CHECK (
 );
 
 COMMIT;
+
+BEGIN;
+
+
+ALTER VIEW public.v_bolge_teshis_dagilimi
+SET (security_invoker = true);
+
+ALTER VIEW public.v_yas_grubu_kotu_huylu
+SET (security_invoker = true);
+
+ALTER VIEW public.v_bolge_ilk_uc_teshis
+SET (security_invoker = true);
+
+ALTER VIEW public.v_cok_boyutlu_ozet
+SET (security_invoker = true);
+
+ALTER VIEW public.v_hasta_vaka_sayilari
+SET (security_invoker = true);
+
+ALTER VIEW public.v_geri_bildirim_istatistikleri
+SET (security_invoker = true);
+
+ALTER VIEW public.v_sorgu_teshis_dagilimi
+SET (security_invoker = true);
+
+
+CREATE OR REPLACE VIEW public.v_gunluk_sorgu_istatistikleri
+WITH (
+    security_invoker = true,
+    security_barrier = true
+) AS
+SELECT
+    zaman::DATE AS gun,
+    COUNT(*) AS sorgu_sayisi,
+    ROUND(AVG(yanit_suresi_ms), 2) AS ortalama_ms,
+    ROUND(
+        (
+            PERCENTILE_CONT(0.95)
+            WITHIN GROUP (ORDER BY yanit_suresi_ms)
+        )::NUMERIC,
+        2
+    ) AS p95_ms
+FROM public.sorgu
+WHERE current_setting('app.rol', true) = 'yonetici'
+GROUP BY zaman::DATE;
+
+
+CREATE OR REPLACE VIEW public.v_denetim_raporu
+WITH (
+    security_invoker = false,
+    security_barrier = true
+) AS
+SELECT
+    d.kayit_id,
+    d.kullanici_id,
+    d.islem_turu,
+    d.tablo_adi,
+    d.ilgili_kayit_id,
+    d.zaman,
+    ROW_NUMBER() OVER (
+        PARTITION BY d.kullanici_id, d.islem_turu
+        ORDER BY d.zaman DESC, d.kayit_id DESC
+    ) AS sira
+FROM public.denetim_kaydi d
+WHERE current_setting('app.rol', true) = 'yonetici';
+
+
+CREATE OR REPLACE VIEW public.v_teshis_ozeti
+WITH (
+    security_invoker = false,
+    security_barrier = true
+) AS
+SELECT
+    teshis_id,
+    teshis,
+    lezyon_sayisi
+FROM public.mv_teshis_ozeti
+WHERE current_setting('app.rol', true)
+    IN ('hekim', 'yonetici');
+
+
+REVOKE ALL ON public.mv_teshis_ozeti
+FROM PUBLIC, uygulama;
+
+REVOKE ALL ON
+    public.v_bolge_teshis_dagilimi,
+    public.v_yas_grubu_kotu_huylu,
+    public.v_bolge_ilk_uc_teshis,
+    public.v_cok_boyutlu_ozet,
+    public.v_hasta_vaka_sayilari,
+    public.v_gunluk_sorgu_istatistikleri,
+    public.v_geri_bildirim_istatistikleri,
+    public.v_sorgu_teshis_dagilimi,
+    public.v_denetim_raporu,
+    public.v_teshis_ozeti
+FROM PUBLIC;
+
+GRANT SELECT ON
+    public.v_bolge_teshis_dagilimi,
+    public.v_yas_grubu_kotu_huylu,
+    public.v_bolge_ilk_uc_teshis,
+    public.v_cok_boyutlu_ozet,
+    public.v_hasta_vaka_sayilari,
+    public.v_gunluk_sorgu_istatistikleri,
+    public.v_geri_bildirim_istatistikleri,
+    public.v_sorgu_teshis_dagilimi,
+    public.v_denetim_raporu,
+    public.v_teshis_ozeti
+TO uygulama;
+
+GRANT EXECUTE ON FUNCTION
+    public.sorgu_sonuclari_json(BIGINT),
+    public.rapor_bolge_teshis_json()
+TO uygulama;
+
+COMMIT;
+
+BEGIN;
+
+
+REVOKE ALL ON
+    public.v_filtre_kullanim_istatistikleri
+FROM PUBLIC;
+
+GRANT SELECT ON
+    public.v_filtre_kullanim_istatistikleri
+TO uygulama;
+
+COMMIT;

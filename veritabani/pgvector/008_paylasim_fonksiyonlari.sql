@@ -162,3 +162,194 @@ OWNER TO paylasim_fonksiyon_sahibi;
 
 
 COMMIT;
+
+BEGIN;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname = 'paylasim_okuma_sahibi'
+    ) THEN
+        CREATE ROLE paylasim_okuma_sahibi
+            NOLOGIN NOINHERIT NOSUPERUSER
+            NOCREATEDB NOCREATEROLE
+            NOREPLICATION NOBYPASSRLS;
+    END IF;
+END
+$$;
+
+GRANT USAGE ON SCHEMA public
+TO paylasim_okuma_sahibi;
+
+GRANT SELECT (
+    kullanici_id,
+    ad_soyad,
+    eposta,
+    rol,
+    aktif_mi
+)
+ON public.kullanici
+TO paylasim_okuma_sahibi;
+
+GRANT SELECT ON public.paylasim
+TO paylasim_okuma_sahibi;
+
+GRANT SELECT ON public.v_hasta_paylasim_ozeti
+TO paylasim_okuma_sahibi;
+
+DROP POLICY IF EXISTS po_paylasim_okuma
+ON public.paylasim;
+
+CREATE POLICY po_paylasim_okuma
+ON public.paylasim
+FOR SELECT
+TO paylasim_okuma_sahibi
+USING (
+    (
+        current_setting('app.rol', true) = 'hekim'
+        AND hekim_id =
+            NULLIF(current_setting('app.kullanici_id', true), '')::INTEGER
+    )
+    OR
+    (
+        current_setting('app.rol', true) = 'hasta'
+        AND aktif_mi = TRUE
+        AND hasta_id =
+            NULLIF(current_setting('app.kullanici_id', true), '')::INTEGER
+    )
+);
+
+CREATE OR REPLACE FUNCTION public.hekim_paylasimlari()
+RETURNS TABLE (
+    paylasim_id BIGINT,
+    sorgu_id BIGINT,
+    hekim_id INTEGER,
+    hasta_id INTEGER,
+    hasta_eposta TEXT,
+    hekim_notu TEXT,
+    kontrol_onerisi TEXT,
+    paylasim_zamani TIMESTAMPTZ,
+    aktif_mi BOOLEAN
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    v_id INTEGER;
+BEGIN
+    v_id := NULLIF(
+        current_setting('app.kullanici_id', true), ''
+    )::INTEGER;
+
+    IF current_setting('app.rol', true)
+        IS DISTINCT FROM 'hekim'
+        OR NOT EXISTS (
+            SELECT 1
+            FROM public.kullanici k
+            WHERE k.kullanici_id = v_id
+              AND k.rol = 'hekim'
+              AND k.aktif_mi = TRUE
+        )
+    THEN
+        RAISE EXCEPTION 'Yetkisiz hekim oturumu.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        p.paylasim_id,
+        p.sorgu_id,
+        p.hekim_id,
+        p.hasta_id,
+        k.eposta::TEXT,
+        p.hekim_notu,
+        p.kontrol_onerisi,
+        p.paylasim_zamani,
+        p.aktif_mi
+    FROM public.paylasim p
+    JOIN public.kullanici k
+        ON k.kullanici_id = p.hasta_id
+    WHERE p.hekim_id = v_id
+    ORDER BY
+        p.paylasim_zamani DESC,
+        p.paylasim_id DESC;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.hasta_paylasimlari()
+RETURNS TABLE (
+    paylasim_id BIGINT,
+    hasta_id INTEGER,
+    hekim_id INTEGER,
+    hekim_adi TEXT,
+    hekim_notu TEXT,
+    kontrol_onerisi TEXT,
+    paylasim_zamani TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    v_id INTEGER;
+BEGIN
+    v_id := NULLIF(
+        current_setting('app.kullanici_id', true), ''
+    )::INTEGER;
+
+    IF current_setting('app.rol', true)
+        IS DISTINCT FROM 'hasta'
+        OR NOT EXISTS (
+            SELECT 1
+            FROM public.kullanici k
+            WHERE k.kullanici_id = v_id
+              AND k.rol = 'hasta'
+              AND k.aktif_mi = TRUE
+        )
+    THEN
+        RAISE EXCEPTION 'Yetkisiz hasta oturumu.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        p.paylasim_id,
+        p.hasta_id,
+        p.hekim_id,
+        k.ad_soyad::TEXT,
+        p.hekim_notu,
+        p.kontrol_onerisi,
+        p.paylasim_zamani
+    FROM public.v_hasta_paylasim_ozeti p
+    JOIN public.kullanici k
+        ON k.kullanici_id = p.hekim_id
+    WHERE p.hasta_id = v_id
+    ORDER BY
+        p.paylasim_zamani DESC,
+        p.paylasim_id DESC;
+END
+$$;
+
+ALTER FUNCTION public.hekim_paylasimlari()
+OWNER TO paylasim_okuma_sahibi;
+
+ALTER FUNCTION public.hasta_paylasimlari()
+OWNER TO paylasim_okuma_sahibi;
+
+REVOKE ALL ON FUNCTION public.hekim_paylasimlari()
+FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION public.hasta_paylasimlari()
+FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION public.hekim_paylasimlari()
+TO uygulama;
+
+GRANT EXECUTE ON FUNCTION public.hasta_paylasimlari()
+TO uygulama;
+
+COMMIT;

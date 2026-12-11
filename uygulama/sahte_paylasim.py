@@ -1,7 +1,11 @@
 """Gecici paylasim katmani: Nehir'in 008_paylasim_fonksiyonlari.sql dosyasindaki
 paylasim_olustur fonksiyonunu taklit eder (ayni parametreler, ayni kontroller).
 Veritabani baglaninca bu dosyadaki fonksiyonlar gercek sorgularla degistirilecek;
-ekranlar ayni kalacak."""
+ekranlar ayni kalacak.
+
+Bu bir simulasyondur: e-posta gonderilmez ve denetim kaydi yazilmaz. Gercekte
+paylasim_olustur denetim kaydini yazar, 009'daki tetikleyici e-postayi kuyruga
+ekler, e-posta gonderici de kuyruktan gonderir."""
 import itertools
 from dataclasses import dataclass
 from datetime import datetime

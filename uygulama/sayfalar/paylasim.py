@@ -70,4 +70,5 @@ for p in liste:
                 paylasimi_geri_al(hekim["id"], p.paylasim_id)
             except PaylasimHatasi as e:
                 st.error(str(e))
-            st.rerun()
+            else:
+                st.rerun()      # yalnizca basariliysa yenile; hata mesaji kaybolmasin

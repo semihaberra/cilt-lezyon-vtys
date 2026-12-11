@@ -353,3 +353,242 @@ GRANT EXECUTE ON FUNCTION public.hasta_paylasimlari()
 TO uygulama;
 
 COMMIT;
+
+BEGIN;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname = 'paylasim_denetim_sahibi'
+    ) THEN
+        CREATE ROLE paylasim_denetim_sahibi
+            NOLOGIN NOINHERIT NOSUPERUSER
+            NOCREATEDB NOCREATEROLE
+            NOREPLICATION NOBYPASSRLS;
+    END IF;
+END
+$$;
+
+GRANT USAGE ON SCHEMA public
+TO paylasim_denetim_sahibi;
+
+GRANT SELECT (kullanici_id, rol, aktif_mi)
+ON public.kullanici
+TO paylasim_denetim_sahibi;
+
+GRANT SELECT (paylasim_id, hekim_id, hasta_id, aktif_mi)
+ON public.paylasim
+TO paylasim_denetim_sahibi;
+
+GRANT UPDATE (aktif_mi)
+ON public.paylasim
+TO paylasim_denetim_sahibi;
+
+GRANT INSERT ON public.denetim_kaydi
+TO paylasim_denetim_sahibi;
+
+GRANT USAGE ON SEQUENCE public.denetim_kaydi_kayit_id_seq
+TO paylasim_denetim_sahibi;
+
+DROP POLICY IF EXISTS pd_paylasim_okuma
+ON public.paylasim;
+
+CREATE POLICY pd_paylasim_okuma
+ON public.paylasim
+FOR SELECT
+TO paylasim_denetim_sahibi
+USING (
+    (
+        current_setting('app.rol', true) = 'hekim'
+        AND hekim_id = NULLIF(
+            current_setting('app.kullanici_id', true), ''
+        )::INTEGER
+    )
+    OR
+    (
+        current_setting('app.rol', true) = 'hasta'
+        AND aktif_mi = TRUE
+        AND hasta_id = NULLIF(
+            current_setting('app.kullanici_id', true), ''
+        )::INTEGER
+    )
+);
+
+DROP POLICY IF EXISTS pd_paylasim_guncelleme
+ON public.paylasim;
+
+CREATE POLICY pd_paylasim_guncelleme
+ON public.paylasim
+FOR UPDATE
+TO paylasim_denetim_sahibi
+USING (
+    current_setting('app.rol', true) = 'hekim'
+    AND aktif_mi = TRUE
+    AND hekim_id = NULLIF(
+        current_setting('app.kullanici_id', true), ''
+    )::INTEGER
+)
+WITH CHECK (
+    current_setting('app.rol', true) = 'hekim'
+    AND aktif_mi = FALSE
+    AND hekim_id = NULLIF(
+        current_setting('app.kullanici_id', true), ''
+    )::INTEGER
+);
+
+CREATE OR REPLACE FUNCTION public.paylasim_geri_al(
+    p_paylasim_id BIGINT
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    v_id INTEGER;
+BEGIN
+    v_id := NULLIF(
+        current_setting('app.kullanici_id', true), ''
+    )::INTEGER;
+
+    IF current_setting('app.rol', true)
+        IS DISTINCT FROM 'hekim'
+        OR NOT EXISTS (
+            SELECT 1
+            FROM public.kullanici k
+            WHERE k.kullanici_id = v_id
+              AND k.rol = 'hekim'
+              AND k.aktif_mi = TRUE
+        )
+    THEN
+        RAISE EXCEPTION 'Yetkisiz hekim oturumu.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    UPDATE public.paylasim p
+    SET aktif_mi = FALSE
+    WHERE p.paylasim_id = p_paylasim_id
+      AND p.hekim_id = v_id
+      AND p.aktif_mi = TRUE;
+
+    IF NOT FOUND THEN
+        IF EXISTS (
+            SELECT 1
+            FROM public.paylasim p
+            WHERE p.paylasim_id = p_paylasim_id
+              AND p.hekim_id = v_id
+              AND p.aktif_mi = FALSE
+        )
+        THEN
+            RETURN FALSE;
+        END IF;
+
+        RAISE EXCEPTION 'Paylasim bulunamadi veya yetkisiz istek.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO public.denetim_kaydi (
+        islem_turu,
+        tablo_adi,
+        ilgili_kayit_id,
+        eski_deger,
+        yeni_deger,
+        zaman,
+        kullanici_id
+    )
+    VALUES (
+        'paylasim_geri_alma',
+        'paylasim',
+        p_paylasim_id::TEXT,
+        jsonb_build_object('aktif_mi', TRUE),
+        jsonb_build_object('aktif_mi', FALSE),
+        CURRENT_TIMESTAMP,
+        v_id
+    );
+
+    RETURN TRUE;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.paylasim_goruntulendi(
+    p_paylasim_id BIGINT
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    v_id INTEGER;
+BEGIN
+    v_id := NULLIF(
+        current_setting('app.kullanici_id', true), ''
+    )::INTEGER;
+
+    IF current_setting('app.rol', true)
+        IS DISTINCT FROM 'hasta'
+        OR NOT EXISTS (
+            SELECT 1
+            FROM public.kullanici k
+            WHERE k.kullanici_id = v_id
+              AND k.rol = 'hasta'
+              AND k.aktif_mi = TRUE
+        )
+    THEN
+        RAISE EXCEPTION 'Yetkisiz hasta oturumu.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO public.denetim_kaydi (
+        islem_turu,
+        tablo_adi,
+        ilgili_kayit_id,
+        zaman,
+        kullanici_id
+    )
+    SELECT
+        'paylasim_goruntuleme',
+        'paylasim',
+        p.paylasim_id::TEXT,
+        CURRENT_TIMESTAMP,
+        v_id
+    FROM public.paylasim p
+    WHERE p.paylasim_id = p_paylasim_id
+      AND p.hasta_id = v_id
+      AND p.aktif_mi = TRUE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Paylasim bulunamadi veya yetkisiz istek.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    RETURN TRUE;
+END
+$$;
+
+ALTER FUNCTION public.paylasim_geri_al(BIGINT)
+OWNER TO paylasim_denetim_sahibi;
+
+ALTER FUNCTION public.paylasim_goruntulendi(BIGINT)
+OWNER TO paylasim_denetim_sahibi;
+
+REVOKE ALL ON FUNCTION public.paylasim_geri_al(BIGINT)
+FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION public.paylasim_goruntulendi(BIGINT)
+FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION public.paylasim_geri_al(BIGINT)
+TO uygulama;
+
+GRANT EXECUTE ON FUNCTION public.paylasim_goruntulendi(BIGINT)
+TO uygulama;
+
+REVOKE UPDATE ON public.paylasim
+FROM uygulama;
+
+REVOKE UPDATE (aktif_mi) ON public.paylasim
+FROM uygulama;
+
+COMMIT;

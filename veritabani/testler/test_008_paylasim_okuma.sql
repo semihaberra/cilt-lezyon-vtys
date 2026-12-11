@@ -1,4 +1,3 @@
-
 BEGIN;
 
 SET LOCAL plpgsql.check_asserts = on;
@@ -50,8 +49,8 @@ SELECT public.paylasim_olustur(
     'Geri alinacak not', '6 ay sonra'
 );
 
-UPDATE public.paylasim
-SET aktif_mi = FALSE
+SELECT public.paylasim_geri_al(paylasim_id)
+FROM public.paylasim
 WHERE sorgu_id = 9102;
 
 SET LOCAL app.kullanici_id = '9002';

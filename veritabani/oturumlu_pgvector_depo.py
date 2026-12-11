@@ -41,3 +41,32 @@ class OturumluPgvectorDeposu(GuvenliPgvectorDeposu):
             row_factory=dict_row,
             vektor=True
         )
+
+    def _arama_yetkisi(self):
+
+        if self.rol not in ("hekim", "yonetici"):
+            raise PermissionError(
+                "Bu kullanicinin vaka arama yetkisi yok."
+            )
+
+    def ara(self, vektor, model, k, filtre):
+
+        self._arama_yetkisi()
+
+        return super().ara(
+            vektor,
+            model,
+            k,
+            filtre
+        )
+
+    def gruplu_ara(self, vektor, model, k, filtre):
+
+        self._arama_yetkisi()
+
+        return super().gruplu_ara(
+            vektor,
+            model,
+            k,
+            filtre
+        )

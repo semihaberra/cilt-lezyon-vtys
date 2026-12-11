@@ -18,3 +18,22 @@ ON paylasim (sorgu_id, hasta_id)
 WHERE aktif_mi = TRUE;
 CREATE INDEX IF NOT EXISTS idx_goruntu_cinsiyet
 ON goruntu (cinsiyet_kod);
+
+BEGIN;
+
+CREATE INDEX IF NOT EXISTS idx_sorgu_hekim_zaman
+ON public.sorgu (
+    hekim_id,
+    zaman DESC,
+    sorgu_id DESC
+);
+
+CREATE INDEX IF NOT EXISTS idx_paylasim_hasta_zaman_aktif
+ON public.paylasim (
+    hasta_id,
+    paylasim_zamani DESC,
+    paylasim_id DESC
+)
+WHERE aktif_mi = TRUE;
+
+COMMIT;

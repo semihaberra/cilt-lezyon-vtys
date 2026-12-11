@@ -16,3 +16,5 @@ ON lezyon (bolge_id, teshis_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_aktif_paylasim
 ON paylasim (sorgu_id, hasta_id)
 WHERE aktif_mi = TRUE;
+CREATE INDEX IF NOT EXISTS idx_goruntu_cinsiyet
+ON goruntu (cinsiyet_kod);

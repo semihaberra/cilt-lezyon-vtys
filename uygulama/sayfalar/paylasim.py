@@ -1,0 +1,72 @@
+"""Paylasim ekrani (FR-57 - FR-59, FR-62): hekim arama sonucunu hastayla paylasir,
+yaptigi paylasimlari gorur ve geri alabilir."""
+import streamlit as st
+
+from kimlik import rol_gerekli
+from sahte_paylasim import (PaylasimHatasi, paylasim_olustur, hekim_paylasimlari,
+                            paylasimi_geri_al)
+
+rol_gerekli("hekim")
+hekim = st.session_state["kullanici"]
+
+KONTROL_ONERILERI = [
+    "Kontrol gerekmiyor",
+    "1 ay sonra kontrol",
+    "3 ay sonra kontrol",
+    "6 ay sonra kontrol",
+    "En kısa sürede dermatoloji muayenesi",
+]
+
+st.title("Paylaşımlar")
+
+# --- Yeni paylasim ---
+st.subheader("Sonucu hastayla paylaş")
+sorgu_id = st.session_state.get("sorgu_id")
+sonuclar = st.session_state.get("sonuclar")
+
+if sorgu_id is None or not sonuclar:
+    st.info("Paylaşmak için önce **Benzer vaka ara** ekranında arama yapın ve sonuçların "
+            "altındaki **Hastayla paylaş** düğmesine basın.")
+else:
+    st.caption(f"Sorgu #{sorgu_id} · {len(sonuclar)} benzer vaka")
+    with st.form("paylasim_formu"):
+        eposta = st.text_input("Hastanın e-posta adresi (FR-57)")
+        ad = st.text_input("Hastanın adı soyadı (isteğe bağlı)",
+                           help="Bu e-postayla kayıtlı hesap yoksa davetli hasta hesabı bu adla açılır (FR-58).")
+        notu = st.text_area("Hekim notu", max_chars=1000)
+        kontrol = st.selectbox("Kontrol önerisi", KONTROL_ONERILERI)
+        st.caption("Hasta yalnızca hekim notunu ve kontrol önerisini görür; benzerlik skorları, "
+                   "teşhis dağılımı ve risk bilgisi gösterilmez (FR-59, NFR-28).")
+        gonder = st.form_submit_button("Paylaş", type="primary")
+
+    if gonder:
+        try:
+            paylasim_olustur(hekim["id"], sorgu_id, eposta,
+                             hekim_notu=notu.strip() or None,
+                             kontrol_onerisi=kontrol,
+                             hasta_ad_soyad=ad.strip() or None)
+            st.success("Sonuç paylaşıldı. Hastaya bildirim e-postası gönderilecek; "
+                       "kayıtlı hesabı yoksa şifre belirleme daveti gider.")
+        except PaylasimHatasi as e:
+            st.error(str(e))
+
+# --- Yapilan paylasimlar (FR-62) ---
+st.subheader("Yaptığım paylaşımlar")
+liste = hekim_paylasimlari(hekim["id"])
+if not liste:
+    st.info("Henüz paylaşım yapmadınız.")
+for p in liste:
+    with st.container(border=True):
+        sol, sag = st.columns([5, 1])
+        durum = "aktif" if p.aktif_mi else ":gray[geri alındı]"
+        sol.markdown(f"**{p.hasta_eposta}** · Sorgu #{p.sorgu_id} · "
+                     f"{p.paylasim_zamani:%d.%m.%Y %H:%M} · {durum}")
+        sol.caption(f"Kontrol önerisi: {p.kontrol_onerisi or '-'}")
+        if p.hekim_notu:
+            sol.write(p.hekim_notu)
+        if p.aktif_mi and sag.button("Geri al", key=f"geri_al_{p.paylasim_id}"):
+            try:
+                paylasimi_geri_al(hekim["id"], p.paylasim_id)
+            except PaylasimHatasi as e:
+                st.error(str(e))
+            st.rerun()

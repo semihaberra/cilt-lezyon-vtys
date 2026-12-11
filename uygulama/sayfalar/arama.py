@@ -5,6 +5,7 @@ import streamlit as st
 import json
 from kimlik import rol_gerekli
 from sahte_depo import SahteDepo, Filtre, VERI
+from sahte_paylasim import sorgu_kaydet
 from goruntu_isleme.kalite import denetle, GoruntuHatasi
 
 rol_gerekli("hekim")
@@ -59,6 +60,7 @@ dosya = st.file_uploader("Lezyon görüntüsü (JPG/PNG, en fazla 10 MB)", type=
 dosya_kimligi = None if dosya is None else dosya.file_id
 if st.session_state.get("son_dosya") != dosya_kimligi:
     st.session_state.pop("sonuclar", None)
+    st.session_state.pop("sorgu_id", None)
     st.session_state["son_dosya"] = dosya_kimligi
 
 if dosya is not None:
@@ -82,6 +84,7 @@ if dosya is not None:
         t0 = time.perf_counter()
         st.session_state["sonuclar"] = depo.ara(None, model, k, filtre)
         st.session_state["sure_ms"] = (time.perf_counter() - t0) * 1000
+        st.session_state["sorgu_id"] = sorgu_kaydet(st.session_state["kullanici"]["id"])
 
 # --- Sonuçlar (FR-03, FR-05, FR-30, FR-31, FR-33, FR-35, NFR-08) ---
 sonuclar = st.session_state.get("sonuclar")
@@ -115,3 +118,5 @@ if sonuclar is not None:
                 yas_metni = f"{int(s.yas)} yaş" if s.yas is not None else "yaş bilinmiyor"
                 st.write(f"{yas_metni} · {s.cinsiyet} · {s.bolge}")
                 st.caption(s.goruntu_id)
+    if st.button("Hastayla paylaş"):
+        st.switch_page("sayfalar/paylasim.py")

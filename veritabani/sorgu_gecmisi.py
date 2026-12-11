@@ -1,5 +1,4 @@
-
-import json
+﻿import json
 import time
 
 import numpy as np
@@ -8,6 +7,7 @@ from dataclasses import fields
 from psycopg.rows import dict_row
 
 from veritabani.depo import Filtre
+from veritabani.rrf_arama import rrf_ara
 
 
 def _hekim_kontrol(cursor, hekim_id):
@@ -66,6 +66,38 @@ def _sorguyu_oku(cursor, sorgu_id, hekim_id):
     return sorgu
 
 
+def _vektoru_dogrula(vektor):
+
+    if vektor is None:
+        raise ValueError(
+            "Sorgu vektoru bulunamadi."
+        )
+
+    vektor = np.asarray(
+        vektor,
+        dtype=np.float32
+    )
+
+    if (
+        vektor.shape != (512,)
+        or not np.isfinite(vektor).all()
+    ):
+        raise ValueError(
+            "Gecersiz sorgu vektoru."
+        )
+
+    norm = np.linalg.norm(
+        vektor.astype(np.float64)
+    )
+
+    if norm == 0 or not np.isfinite(norm):
+        raise ValueError(
+            "Gecersiz vektor uzunlugu."
+        )
+
+    return vektor
+
+
 def gecmis_sorgular(
     baglanti,
     hekim_id: int,
@@ -74,10 +106,14 @@ def gecmis_sorgular(
 ) -> list[dict]:
 
     if not 1 <= limit <= 1000:
-        raise ValueError("Gecersiz sorgu limiti.")
+        raise ValueError(
+            "Gecersiz sorgu limiti."
+        )
 
     if offset < 0:
-        raise ValueError("Gecersiz offset.")
+        raise ValueError(
+            "Gecersiz offset."
+        )
 
     with baglanti.transaction():
 
@@ -149,7 +185,7 @@ def sorgu_detayi(
                         ::DOUBLE PRECISION AS yas,
                     CASE g.cinsiyet_kod
                         WHEN 'male' THEN 'erkek'
-                        WHEN 'female' THEN 'kadın'
+                        WHEN 'female' THEN 'kad\u0131n'
                         ELSE 'bilinmiyor'
                     END AS cinsiyet,
                     COALESCE(
@@ -178,6 +214,46 @@ def sorgu_detayi(
             """, (sorgu_id,))
 
             sonuclar = cursor.fetchall()
+
+            filtreler = sorgu["filtreler"]
+
+            if (
+                isinstance(filtreler, dict)
+                and filtreler.get("model") == "rrf"
+            ):
+
+                cursor.execute("""
+                    SELECT
+                        goruntu_id,
+                        rrf_skoru,
+                        clip_sirasi,
+                        biomedclip_sirasi,
+                        clip_benzerlik,
+                        biomedclip_benzerlik
+                    FROM sorgu_sonucu
+                    WHERE sorgu_id = %s
+                """, (sorgu_id,))
+
+                rrf_kayitlari = {
+                    satir["goruntu_id"]: satir
+                    for satir in cursor.fetchall()
+                }
+
+                for sonuc in sonuclar:
+
+                    ek = rrf_kayitlari.get(
+                        sonuc["goruntu_id"]
+                    )
+
+                    if (
+                        ek is None
+                        or ek["rrf_skoru"] is None
+                    ):
+                        raise ValueError(
+                            "RRF sonuc bilgisi eksik."
+                        )
+
+                    sonuc.update(ek)
 
             cursor.execute("""
                 SELECT
@@ -272,6 +348,86 @@ def yeniden_arama_bilgisi(
                 if ad in alanlar
             })
 
+            bilgi = {
+                "eski_sorgu_id": sorgu_id,
+                "hekim_id": hekim_id,
+                "model": model,
+                "k": k,
+                "surum": surum,
+                "gruplu": gruplu,
+                "filtre": filtre,
+                "kaynak_goruntu_id":
+                    sorgu["kaynak_goruntu_id"]
+            }
+
+            if model == "rrf":
+
+                rrf_k = filtreler.get("rrf_k")
+
+                aday_sayisi = filtreler.get(
+                    "aday_sayisi"
+                )
+
+                if type(rrf_k) is not int or rrf_k <= 0:
+                    raise ValueError(
+                        "Gecersiz RRF sabiti."
+                    )
+
+                if (
+                    type(aday_sayisi) is not int
+                    or aday_sayisi < k
+                ):
+                    raise ValueError(
+                        "Gecersiz RRF aday sayisi."
+                    )
+
+                if surum != "pgvector":
+                    raise NotImplementedError(
+                        "Qdrant RRF gecmis entegrasyonu hazir degil."
+                    )
+
+                cursor.execute("""
+                    SELECT
+                        sorgu_vektoru::TEXT
+                            AS clip_vektoru,
+                        sorgu_vektoru_biomedclip::TEXT
+                            AS biomedclip_vektoru
+                    FROM sorgu
+                    WHERE sorgu_id = %s
+                      AND hekim_id = %s
+                """, (
+                    sorgu_id,
+                    hekim_id
+                ))
+
+                satir = cursor.fetchone()
+
+                if (
+                    satir is None
+                    or satir["clip_vektoru"] is None
+                    or satir["biomedclip_vektoru"] is None
+                ):
+                    raise ValueError(
+                        "RRF sorgu vektorleri eksik."
+                    )
+
+                bilgi.update({
+                    "rrf_k": rrf_k,
+                    "aday_sayisi": aday_sayisi,
+                    "clip_vektoru": _vektoru_dogrula(
+                        json.loads(
+                            satir["clip_vektoru"]
+                        )
+                    ),
+                    "biomedclip_vektoru": _vektoru_dogrula(
+                        json.loads(
+                            satir["biomedclip_vektoru"]
+                        )
+                    )
+                })
+
+                return bilgi
+
             if surum == "pgvector":
 
                 cursor.execute("""
@@ -308,43 +464,11 @@ def yeniden_arama_bilgisi(
                     model
                 )
 
-            if vektor is None:
-                raise ValueError(
-                    "Sorgu vektoru bulunamadi."
-                )
-
-            vektor = np.asarray(
-                vektor,
-                dtype=np.float32
+            bilgi["vektor"] = _vektoru_dogrula(
+                vektor
             )
 
-            if (
-                vektor.shape != (512,)
-                or not np.isfinite(vektor).all()
-            ):
-                raise ValueError(
-                    "Gecersiz sorgu vektoru."
-                )
-
-            norm = np.linalg.norm(vektor)
-
-            if norm == 0 or not np.isfinite(norm):
-                raise ValueError(
-                    "Gecersiz vektor uzunlugu."
-                )
-
-            return {
-                "eski_sorgu_id": sorgu_id,
-                "hekim_id": hekim_id,
-                "model": model,
-                "k": k,
-                "surum": surum,
-                "gruplu": gruplu,
-                "filtre": filtre,
-                "vektor": vektor,
-                "kaynak_goruntu_id":
-                    sorgu["kaynak_goruntu_id"]
-            }
+            return bilgi
 
 
 def yeniden_ara(
@@ -373,7 +497,20 @@ def yeniden_ara(
 
     baslangic = time.perf_counter()
 
-    if bilgi["gruplu"]:
+    if bilgi["model"] == "rrf":
+
+        sonuclar = rrf_ara(
+            depo=depo,
+            clip_vektoru=bilgi["clip_vektoru"],
+            biomedclip_vektoru=bilgi["biomedclip_vektoru"],
+            k=bilgi["k"],
+            filtre=bilgi["filtre"],
+            rrf_k=bilgi["rrf_k"],
+            aday_sayisi=bilgi["aday_sayisi"],
+            gruplu=bilgi["gruplu"]
+        )
+
+    elif bilgi["gruplu"]:
 
         sonuclar = depo.gruplu_ara(
             bilgi["vektor"],

@@ -51,6 +51,42 @@ def main(model, esik):
     iyi = g[g["recall"] >= esik].sort_values("ort_ms").groupby("sistem", sort=False).head(1)
     print(iyi.sort_values("ort_ms")[["sistem", "ef_search", "recall", "ort_ms", "p95_ms",
                                      "sorgu_sn", "disk_mb"]].to_string(index=False))
+    eszamanlilik_ozeti(model, n)
+    surec_ozeti(model, n)
+
+
+def eszamanlilik_ozeti(model, n):
+    # Qdrant (eszamanlilik.py) ve pgvector (pgvector_eszamanli.py) ayni tabloda
+    dosyalar = [f"{SONUC}/eszamanlilik_{model}_holdout_{n}.csv",
+                f"{SONUC}/pgvector_eszamanlilik_{model}_holdout_{n}.csv"]
+    var = [f for f in dosyalar if os.path.exists(f)]
+    if len(var) < 2:
+        print(f"\n(Eszamanlilik: {model} icin iki dosya da gerekli, eksik: "
+              f"{[os.path.basename(f) for f in dosyalar if f not in var]})")
+        return
+    e = pd.concat([pd.read_csv(f) for f in var], ignore_index=True)
+    g = (e.groupby(["sistem", "ef_search", "istemci"], sort=False)
+         .agg(recall=("recall_at_10", "mean"), sorgu_sn=("sorgu_sn", "mean"), ort_ms=("ort_ms", "mean"),
+              p95_ms=("p95_ms", "mean"), p99_ms=("p99_ms", "mean")).round(3).reset_index())
+    g.to_csv(f"{SONUC}/ozet_eszamanlilik_{model}_holdout.csv", index=False, encoding="utf-8")
+    print(f"\n== {model}: eszamanlilik (3 tekrar ortalamasi) ==")
+    print(g.to_string(index=False))
+
+
+def surec_ozeti(model, n):
+    # Cok surecli istemci (eszamanli_surec.py): Qdrant ve pgvector tek dosyada, sunucu CPU'su ile
+    f = f"{SONUC}/eszamanlilik_surec_{model}_holdout_{n}.csv"
+    if not os.path.exists(f):
+        print(f"\n(Cok surecli eszamanlilik yok: {os.path.basename(f)})")
+        return
+    e = pd.read_csv(f)
+    g = (e.groupby(["sistem", "ef_search", "istemci"], sort=False)
+         .agg(recall=("recall_at_10", "mean"), sorgu_sn=("sorgu_sn", "mean"), ort_ms=("ort_ms", "mean"),
+              p95_ms=("p95_ms", "mean"), p99_ms=("p99_ms", "mean"),
+              cpu_tepe=("sunucu_cpu_tepe_yuzde", "max"), cpu_ort=("sunucu_cpu_ort_yuzde", "mean")).round(3).reset_index())
+    g.to_csv(f"{SONUC}/ozet_eszamanlilik_surec_{model}_holdout.csv", index=False, encoding="utf-8")
+    print(f"\n== {model}: COK SURECLI eszamanlilik (3 tekrar ortalamasi; cpu: sunucu kapsayicisi, %400 = 4 CPU) ==")
+    print(g.to_string(index=False))
 
 
 if __name__ == "__main__":

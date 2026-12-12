@@ -59,6 +59,7 @@ GERCEK_DOSYA = vektor_dosyasi("clip")
 KIMLIK_DOSYASI = ilk_var(["veri/vektorler/kimlikler.csv",
                           "veri/gercek/kimlikler.csv"])
 UST_VERI = "veri/ust_veri.parquet"
+KOPYA_LISTESI = ilk_var(["goruntu_isleme/kopyalar.csv"])   # tek kaynak; yoksa ust_veri'deki kopya_mi
 VERI_SENTETIK = "clip" if GERCEK_DOSYA else "rastgele_yer_tutucu"
 VERI = VERI_SENTETIK        # "gercek" modunda clip_holdout olur
 KLASOR = "veri/kiyaslama"
@@ -88,6 +89,22 @@ def disk(ad):
     cikti = konteyner(f"du -sb /qdrant/storage/collections/{ad}")
     return int(cikti.split()[0]) if cikti else None
 
+def kopya_maskesi(ids, ust):
+    # Tek kaynak goruntu_isleme/kopyalar.csv (yoksa ust_veri.parquet'teki kopya_mi)
+    if KOPYA_LISTESI:
+        kopyalar = set(pd.read_csv(KOPYA_LISTESI)["goruntu_id"])
+        return np.array([g in kopyalar for g in ids], dtype=bool)
+    return ust.loc[ids, "kopya_mi"].to_numpy(dtype=bool)
+
+
+def kopya_ozeti():
+    # Kopya listesi degisince onbellekteki hold-out dosyalari gecersiz sayilir
+    if not KOPYA_LISTESI:
+        return "parquet"
+    ids = sorted(pd.read_csv(KOPYA_LISTESI)["goruntu_id"])
+    return hashlib.sha1("|".join(ids).encode()).hexdigest()[:8]
+
+
 def normalize(v):
     return v / np.linalg.norm(v, axis=1, keepdims=True)
 
@@ -97,7 +114,7 @@ def gercek_vektorler():
         v = np.load(GERCEK_DOSYA).astype("float32")
         kim = pd.read_csv(KIMLIK_DOSYASI)["goruntu_id"]
         ust = pd.read_parquet(UST_VERI).set_index("goruntu_id")
-        kopya = ust.loc[kim, "kopya_mi"].to_numpy(dtype=bool)
+        kopya = kopya_maskesi(kim, ust)
         print(f"Gercek vektor: {len(v)} -> kopyalar haric {int((~kopya).sum())}")
         return v[~kopya]
     rng = np.random.default_rng(TOHUM)
@@ -109,7 +126,7 @@ def holdout_ayir(v, kim, ust, n_sorgu=N_SORGU, tohum=TOHUM):
     # cikarilir, boylece sorgunun ayni lezyondan kardesi sonuclara sizmaz.
     # v: (N, DIM) vektorler, kim: goruntu_id sirasi, ust: ust_veri (goruntu_id indeksli)
     ust = ust.loc[kim]
-    kopya = ust["kopya_mi"].to_numpy(dtype=bool)
+    kopya = kopya_maskesi(ust.index, ust)
     v, ust = normalize(v[~kopya].astype("float32")), ust[~kopya]
     lez = ust["lezyon_id"].astype(object).to_numpy().copy()
     bos = pd.isna(lez)
@@ -138,7 +155,7 @@ def dogru_komsular(veri, sorgu, k=K_DOGRU, parca=100):
 
 
 def holdout_hazirla(model="clip"):
-    yol = f"{KLASOR}/{VERI}"
+    yol = f"{KLASOR}/{VERI}_{kopya_ozeti()}"
     adlar = ("veri", "sorgu", "dogru")
     if all(os.path.exists(f"{yol}_{a}.npy") for a in adlar):
         return [np.load(f"{yol}_{a}.npy") for a in adlar]

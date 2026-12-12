@@ -83,6 +83,9 @@ class QdrantDeposu(VakaDeposu):
         if f.haric_hasta:
             must_not.append(m.FieldCondition(
                 key="hasta_id", match=m.MatchValue(value=f.haric_hasta)))
+        if getattr(f, "yalniz_bilinen", False):  # teshisi bilinmeyen (unknown) vakalar hariç
+            must_not.append(m.FieldCondition(
+                key="teshis_kod", match=m.MatchValue(value="unknown")))
         if not self.kopyalari_dahil:
             must_not.append(m.FieldCondition(
                 key="kopya_mi", match=m.MatchValue(value=True)))

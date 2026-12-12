@@ -2,6 +2,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg17
     container_name: vtys_postgres
+    shm_size: "1gb"
     environment:
       POSTGRES_PASSWORD: ${PG_SIFRE}
       POSTGRES_DB: vtys

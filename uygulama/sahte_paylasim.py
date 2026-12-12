@@ -1,13 +1,22 @@
 """Gecici paylasim katmani: Nehir'in 008_paylasim_fonksiyonlari.sql dosyasindaki
-paylasim_olustur fonksiyonunu taklit eder (ayni parametreler, ayni kontroller).
-Veritabani baglaninca bu dosyadaki fonksiyonlar gercek sorgularla degistirilecek;
-ekranlar ayni kalacak.
+fonksiyonlari taklit eder (ayni adlar, ayni parametreler, ayni donus sutunlari,
+ayni oturum kontrolleri):
+
+    paylasim_olustur(hekim_id, sorgu_id, hasta_eposta, hekim_notu, kontrol_onerisi, hasta_ad_soyad)
+    hekim_paylasimlari()          -> hekimin paylasimlari (hasta_eposta ile)
+    hasta_paylasimlari()          -> hastanin aktif paylasimlari (hekim_adi ile)
+    paylasim_geri_al(paylasim_id) -> True; zaten geri alinmissa False
+    paylasim_goruntulendi(paylasim_id) -> True
+
+Veritabanindaki fonksiyonlar kimin cagirdigini oturumdan (app.kullanici_id, app.rol)
+okur; burada bu bilgi ilk parametre olan baglantidan gelir (sahte_oturum.py).
+Veritabani baglaninca bu dosya, ayni fonksiyonlari SQL ile cagiran bir dosyayla
+degistirilecek; ekranlar ayni kalacak.
 
 Bu bir simulasyondur: e-posta gonderilmez ve denetim kaydi yazilmaz. Gercekte
-paylasim_olustur denetim kaydini yazar, 009'daki tetikleyici e-postayi kuyruga
+fonksiyonlar denetim kaydini yazar, 009'daki tetikleyici e-postayi kuyruga
 ekler, e-posta gonderici de kuyruktan gonderir."""
 import itertools
-from dataclasses import dataclass
 from datetime import datetime
 
 import streamlit as st
@@ -20,17 +29,7 @@ class PaylasimHatasi(Exception):
     pass
 
 
-@dataclass
-class Paylasim:
-    paylasim_id: int
-    sorgu_id: int
-    hekim_id: int
-    hasta_id: int
-    hasta_eposta: str
-    hekim_notu: str | None
-    kontrol_onerisi: str | None
-    paylasim_zamani: datetime
-    aktif_mi: bool = True
+YETKISIZ = "Bu işlem için yetkiniz yok. Lütfen yeniden giriş yapın."
 
 
 @st.cache_resource
@@ -38,7 +37,7 @@ def _depo():
     # Sunucu acik kaldikca butun oturumlar ayni kayitlari gorur:
     # hekim paylasir, cikis yapar, hasta girip paylasimi gorur.
     return {
-        "paylasimlar": [],
+        "paylasimlar": [],               # paylasim tablosunun satirlari (sozluk)
         "davetliler": {},                # eposta -> {"id", "ad"}  (sifresi olmayan hasta hesaplari)
         "paylasim_sayac": itertools.count(1),
         "kullanici_sayac": itertools.count(100),
@@ -48,27 +47,37 @@ def _depo():
 def _kullanici_bul(eposta):
     k = KULLANICILAR.get(eposta)
     if k is not None:
-        return {"id": k["id"], "rol": k["rol"], "aktif": k["aktif"]}
+        return {"id": k["id"], "ad": k["ad"], "rol": k["rol"], "aktif": k["aktif"], "eposta": eposta}
     dv = _depo()["davetliler"].get(eposta)
     if dv is not None:
-        return {"id": dv["id"], "rol": "hasta", "aktif": True}
+        return {"id": dv["id"], "ad": dv["ad"], "rol": "hasta", "aktif": True, "eposta": eposta}
     return None
 
 
-def kullanici_adi(kullanici_id):
-    for k in KULLANICILAR.values():
+def _kullanici_id_ile(kullanici_id):
+    for eposta, k in KULLANICILAR.items():
         if k["id"] == kullanici_id:
-            return k["ad"]
-    for dv in _depo()["davetliler"].values():
+            return _kullanici_bul(eposta)
+    for eposta, dv in _depo()["davetliler"].items():
         if dv["id"] == kullanici_id:
-            return dv["ad"]
-    return "Bilinmeyen kullanıcı"
+            return _kullanici_bul(eposta)
+    return None
 
 
-def paylasim_olustur(hekim_id, sorgu_id, hasta_eposta, hekim_notu=None,
+def _oturum_kontrol(baglanti, rol):
+    """Veritabanindaki kontrolun karsiligi: oturumdaki kullanici bu rolde ve aktif olmali."""
+    k = _kullanici_id_ile(baglanti.kullanici_id)
+    if baglanti.rol != rol or k is None or k["rol"] != rol or not k["aktif"]:
+        raise PaylasimHatasi(YETKISIZ)
+    return baglanti.kullanici_id
+
+
+def paylasim_olustur(baglanti, hekim_id, sorgu_id, hasta_eposta, hekim_notu=None,
                      kontrol_onerisi=None, hasta_ad_soyad=None):
     """008'deki paylasim_olustur ile ayni sira ve kontroller. paylasim_id dondurur."""
-    d = _depo()
+    if baglanti.kullanici_id != hekim_id:
+        raise PaylasimHatasi(YETKISIZ)
+    _oturum_kontrol(baglanti, "hekim")
     if sorgu_sahibi(sorgu_id) != hekim_id:
         raise PaylasimHatasi("Bu sorgu size ait değil, paylaşılamaz.")
 
@@ -76,6 +85,7 @@ def paylasim_olustur(hekim_id, sorgu_id, hasta_eposta, hekim_notu=None,
     if not eposta or len(eposta) > 255 or "@" not in eposta or "." not in eposta.split("@")[-1]:
         raise PaylasimHatasi("Geçersiz e-posta adresi. Lütfen hastanın e-posta adresini kontrol edin.")
 
+    d = _depo()
     hasta = _kullanici_bul(eposta)
     if hasta is not None:
         if hasta["rol"] != "hasta" or not hasta["aktif"]:
@@ -89,31 +99,66 @@ def paylasim_olustur(hekim_id, sorgu_id, hasta_eposta, hekim_notu=None,
         d["davetliler"][eposta] = {"id": hasta_id, "ad": (hasta_ad_soyad or "").strip() or "Davetli Hasta"}
 
     # Veritabanindaki uq_aktif_paylasim kisitinin karsiligi
-    if any(p.aktif_mi and p.sorgu_id == sorgu_id and p.hasta_id == hasta_id for p in d["paylasimlar"]):
+    if any(p["aktif_mi"] and p["sorgu_id"] == sorgu_id and p["hasta_id"] == hasta_id
+           for p in d["paylasimlar"]):
         raise PaylasimHatasi("Bu sonuç bu hastayla zaten paylaşılmış.")
 
-    p = Paylasim(next(d["paylasim_sayac"]), sorgu_id, hekim_id, hasta_id, eposta,
-                 hekim_notu, kontrol_onerisi, datetime.now())
-    d["paylasimlar"].append(p)
-    return p.paylasim_id
+    paylasim_id = next(d["paylasim_sayac"])
+    d["paylasimlar"].append({
+        "paylasim_id": paylasim_id, "sorgu_id": sorgu_id, "hekim_id": hekim_id,
+        "hasta_id": hasta_id, "hekim_notu": hekim_notu, "kontrol_onerisi": kontrol_onerisi,
+        "paylasim_zamani": datetime.now(), "aktif_mi": True,
+    })
+    return paylasim_id
 
 
-def hekim_paylasimlari(hekim_id):
-    """Hekimin yaptigi paylasimlar, en yenisi ustte (FR-62)."""
-    return sorted((p for p in _depo()["paylasimlar"] if p.hekim_id == hekim_id),
-                  key=lambda p: p.paylasim_zamani, reverse=True)
-
-
-def paylasimi_geri_al(hekim_id, paylasim_id):
-    """Gercekte: UPDATE paylasim SET aktif_mi = FALSE (yalnizca kendi paylasimi, RLS)."""
+def hekim_paylasimlari(baglanti):
+    """Oturumdaki hekimin butun paylasimlari, en yenisi ustte (FR-62)."""
+    hekim_id = _oturum_kontrol(baglanti, "hekim")
+    satirlar = []
     for p in _depo()["paylasimlar"]:
-        if p.paylasim_id == paylasim_id and p.hekim_id == hekim_id:
-            p.aktif_mi = False
-            return
+        if p["hekim_id"] == hekim_id:
+            satirlar.append({
+                "paylasim_id": p["paylasim_id"], "sorgu_id": p["sorgu_id"],
+                "hekim_id": p["hekim_id"], "hasta_id": p["hasta_id"],
+                "hasta_eposta": _kullanici_id_ile(p["hasta_id"])["eposta"],
+                "hekim_notu": p["hekim_notu"], "kontrol_onerisi": p["kontrol_onerisi"],
+                "paylasim_zamani": p["paylasim_zamani"], "aktif_mi": p["aktif_mi"],
+            })
+    return sorted(satirlar, key=lambda r: (r["paylasim_zamani"], r["paylasim_id"]), reverse=True)
+
+
+def hasta_paylasimlari(baglanti):
+    """Oturumdaki hastanin aktif paylasimlari (FR-59): yalnizca not ve kontrol onerisi."""
+    hasta_id = _oturum_kontrol(baglanti, "hasta")
+    satirlar = []
+    for p in _depo()["paylasimlar"]:
+        if p["hasta_id"] == hasta_id and p["aktif_mi"]:
+            satirlar.append({
+                "paylasim_id": p["paylasim_id"], "hasta_id": p["hasta_id"],
+                "hekim_id": p["hekim_id"], "hekim_adi": _kullanici_id_ile(p["hekim_id"])["ad"],
+                "hekim_notu": p["hekim_notu"], "kontrol_onerisi": p["kontrol_onerisi"],
+                "paylasim_zamani": p["paylasim_zamani"],
+            })
+    return sorted(satirlar, key=lambda r: (r["paylasim_zamani"], r["paylasim_id"]), reverse=True)
+
+
+def paylasim_geri_al(baglanti, paylasim_id):
+    """True: geri alindi. False: zaten geri alinmisti. Baskasinin paylasimi: hata."""
+    hekim_id = _oturum_kontrol(baglanti, "hekim")
+    for p in _depo()["paylasimlar"]:
+        if p["paylasim_id"] == paylasim_id and p["hekim_id"] == hekim_id:
+            if not p["aktif_mi"]:
+                return False
+            p["aktif_mi"] = False
+            return True
     raise PaylasimHatasi("Paylaşım bulunamadı.")
 
 
-def hasta_paylasimlari(hasta_id):
-    """Hastanin gorebildigi aktif paylasimlar (FR-59). Gercekte v_hasta_paylasim_ozeti."""
-    return sorted((p for p in _depo()["paylasimlar"] if p.hasta_id == hasta_id and p.aktif_mi),
-                  key=lambda p: p.paylasim_zamani, reverse=True)
+def paylasim_goruntulendi(baglanti, paylasim_id):
+    """Hasta paylasimi gordugunde cagrilir (gercekte denetim kaydi yazar, FR-67)."""
+    hasta_id = _oturum_kontrol(baglanti, "hasta")
+    for p in _depo()["paylasimlar"]:
+        if p["paylasim_id"] == paylasim_id and p["hasta_id"] == hasta_id and p["aktif_mi"]:
+            return True
+    raise PaylasimHatasi("Paylaşım bulunamadı.")

@@ -1,8 +1,10 @@
-"""Hasta ozet ekrani (FR-59, NFR-28): hasta yalnizca hekim notunu ve kontrol onerisini gorur."""
+"""Hasta ozet ekrani (FR-59, NFR-28): hasta yalnizca hekim notunu ve kontrol onerisini gorur.
+Her paylasimin goruntulendigi oturum basina bir kez kaydedilir (FR-67)."""
 import streamlit as st
 
 from kimlik import rol_gerekli
-from sahte_paylasim import hasta_paylasimlari, kullanici_adi
+from sahte_oturum import uygulama_baglantisi
+from sahte_paylasim import PaylasimHatasi, hasta_paylasimlari, paylasim_goruntulendi
 
 rol_gerekli("hasta")
 hasta = st.session_state["kullanici"]
@@ -10,12 +12,30 @@ hasta = st.session_state["kullanici"]
 st.title("Paylaşılan sonuçlar")
 st.warning("Bu sistem teşhis koymaz, karar destek amaçlıdır. Sorularınız için hekiminize başvurun.")
 
-liste = hasta_paylasimlari(hasta["id"])
+try:
+    with uygulama_baglantisi(hasta["id"], "hasta") as baglanti:
+        liste = hasta_paylasimlari(baglanti)
+except PaylasimHatasi as e:
+    st.error(str(e))
+    st.stop()
+
 if not liste:
     st.info("Hekiminizin sizinle paylaştığı bir sonuç henüz yok.")
+
+# Streamlit sayfayi her tiklamada yeniden calistirir; goruntuleme kaydi
+# her paylasim icin oturum basina yalnizca bir kez yazilsin.
+kaydedilenler = st.session_state.setdefault("goruntulenen_paylasimlar", set())
+
 for p in liste:
     with st.container(border=True):
-        st.markdown(f"**{kullanici_adi(p.hekim_id)}** · {p.paylasim_zamani:%d.%m.%Y}")
-        st.write(p.hekim_notu or "Hekiminiz not eklemedi.")
-        if p.kontrol_onerisi:
-            st.markdown(f"**Kontrol önerisi:** {p.kontrol_onerisi}")
+        st.markdown(f"**{p['hekim_adi']}** · {p['paylasim_zamani']:%d.%m.%Y}")
+        st.write(p["hekim_notu"] or "Hekiminiz not eklemedi.")
+        if p["kontrol_onerisi"]:
+            st.markdown(f"**Kontrol önerisi:** {p['kontrol_onerisi']}")
+    if p["paylasim_id"] not in kaydedilenler:
+        try:
+            with uygulama_baglantisi(hasta["id"], "hasta") as baglanti:
+                paylasim_goruntulendi(baglanti, p["paylasim_id"])
+            kaydedilenler.add(p["paylasim_id"])
+        except PaylasimHatasi:
+            pass    # kayit yazilamazsa hasta yine sonucunu gorebilsin; bir sonraki acilista denenir

@@ -3,8 +3,9 @@ yaptigi paylasimlari gorur ve geri alabilir."""
 import streamlit as st
 
 from kimlik import rol_gerekli
+from sahte_oturum import uygulama_baglantisi
 from sahte_paylasim import (PaylasimHatasi, paylasim_olustur, hekim_paylasimlari,
-                            paylasimi_geri_al)
+                            paylasim_geri_al)
 
 rol_gerekli("hekim")
 hekim = st.session_state["kullanici"]
@@ -42,10 +43,11 @@ else:
 
     if gonder:
         try:
-            paylasim_olustur(hekim["id"], sorgu_id, eposta,
-                             hekim_notu=notu.strip() or None,
-                             kontrol_onerisi=kontrol,
-                             hasta_ad_soyad=ad.strip() or None)
+            with uygulama_baglantisi(hekim["id"], "hekim") as baglanti:
+                paylasim_olustur(baglanti, hekim["id"], sorgu_id, eposta,
+                                 hekim_notu=notu.strip() or None,
+                                 kontrol_onerisi=kontrol,
+                                 hasta_ad_soyad=ad.strip() or None)
             st.success("Sonuç paylaşıldı. Hastaya bildirim e-postası gönderilecek; "
                        "kayıtlı hesabı yoksa şifre belirleme daveti gider.")
         except PaylasimHatasi as e:
@@ -53,22 +55,30 @@ else:
 
 # --- Yapilan paylasimlar (FR-62) ---
 st.subheader("Yaptığım paylaşımlar")
-liste = hekim_paylasimlari(hekim["id"])
+try:
+    with uygulama_baglantisi(hekim["id"], "hekim") as baglanti:
+        liste = hekim_paylasimlari(baglanti)
+except PaylasimHatasi as e:
+    st.error(str(e))
+    st.stop()
+
 if not liste:
     st.info("Henüz paylaşım yapmadınız.")
 for p in liste:
     with st.container(border=True):
         sol, sag = st.columns([5, 1])
-        durum = "aktif" if p.aktif_mi else ":gray[geri alındı]"
-        sol.markdown(f"**{p.hasta_eposta}** · Sorgu #{p.sorgu_id} · "
-                     f"{p.paylasim_zamani:%d.%m.%Y %H:%M} · {durum}")
-        sol.caption(f"Kontrol önerisi: {p.kontrol_onerisi or '-'}")
-        if p.hekim_notu:
-            sol.write(p.hekim_notu)
-        if p.aktif_mi and sag.button("Geri al", key=f"geri_al_{p.paylasim_id}"):
+        durum = "aktif" if p["aktif_mi"] else ":gray[geri alındı]"
+        sol.markdown(f"**{p['hasta_eposta']}** · Sorgu #{p['sorgu_id']} · "
+                     f"{p['paylasim_zamani']:%d.%m.%Y %H:%M} · {durum}")
+        sol.caption(f"Kontrol önerisi: {p['kontrol_onerisi'] or '-'}")
+        if p["hekim_notu"]:
+            sol.write(p["hekim_notu"])
+        if p["aktif_mi"] and sag.button("Geri al", key=f"geri_al_{p['paylasim_id']}"):
             try:
-                paylasimi_geri_al(hekim["id"], p.paylasim_id)
+                with uygulama_baglantisi(hekim["id"], "hekim") as baglanti:
+                    paylasim_geri_al(baglanti, p["paylasim_id"])
             except PaylasimHatasi as e:
                 st.error(str(e))
             else:
+                # False (zaten geri alinmis) da basari sayilir; liste yenilenince durum gorunur
                 st.rerun()      # yalnizca basariliysa yenile; hata mesaji kaybolmasin

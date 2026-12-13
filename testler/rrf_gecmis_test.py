@@ -81,7 +81,7 @@ def main():
         Path(__file__).resolve().parents[1]
         / "veritabani"
         / "pgvector"
-        / "012_rrf_sorgu_kayitlari.sql"
+        / "014_rrf_sorgu_kayitlari.sql"
     ).read_text(encoding="utf-8-sig")
 
     with psycopg.connect(

@@ -40,7 +40,7 @@ def metin(*args):
 kaynaklar = [
     ("nehir/erd", range(1, 10)),
 
-    ("nehir/vaka-deposu", [10, 11])
+    ("nehir/vaka-deposu", [10, 11, 13])
 ]
 
 betikler = []
@@ -90,9 +90,9 @@ for dal, numaralar in kaynaklar:
 
 betikler.sort(key=lambda x: x[0])
 
-assert len(betikler) == 11
+assert len(betikler) == 12
 
-print("BASARILI: 001-011 SQL dosyalari bulundu")
+print("BASARILI: 001-011 ve 013 SQL dosyalari bulundu")
 
 for numara, dal, commit, dosya, icerik in betikler:
 
@@ -323,6 +323,17 @@ try:
         FROM pg_extension
         WHERE extname = 'vector'
     """))
+
+
+    assert sorgu("""
+        SELECT is_nullable
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'indeks_testi'
+          AND column_name = 'bellek_kullanimi_bayt'
+    """) == "YES"
+
+    print("BASARILI: Eksik bellek olcumleri NULL kabul ediyor")
 
     print("\nTUM BIRLESIK SQL KURULUM TESTLERI BASARILI")
 

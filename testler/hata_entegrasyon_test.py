@@ -593,6 +593,241 @@ def main():
                     "BASARILI: Nihai veri butunlugu"
                 )
 
+                from veritabani.qdrant_hata_entegrasyonu import (
+                    qdrant_hata_kaydet,
+                    HATA_MESAJLARI
+                )
+
+                onceki = hata_sayisi()
+
+                for kod, mesaj in HATA_MESAJLARI.items():
+
+                    assert qdrant_hata_kaydet(
+                        {
+                            "islem_adi": "ara",
+                            "kaynak_veritabani": "qdrant",
+                            "hata_kodu": kod,
+                            "mesaj": "GIZLI_TEST_BILGISI",
+                            "kullanici_id": hekim_id
+                        },
+                        dsn=hata_dsn
+                    )
+
+                    kayit = con.execute("""
+                        SELECT
+                            islem_adi,
+                            kaynak_veritabani,
+                            hata_kodu,
+                            mesaj,
+                            kullanici_id
+                        FROM hata_kaydi
+                        ORDER BY hata_id DESC
+                        LIMIT 1
+                    """).fetchone()
+
+                    assert kayit == (
+                        "ara",
+                        "qdrant",
+                        kod,
+                        mesaj,
+                        hekim_id
+                    )
+
+                    print("BASARILI: Qdrant hata kaydi", kod)
+
+                assert hata_sayisi() == onceki + 5
+
+                print("BASARILI: Ham hata bilgisi kaydedilmedi")
+
+                assert qdrant_hata_kaydet(
+                    {
+                        "islem_adi": "ara",
+                        "kaynak_veritabani": "qdrant",
+                        "hata_kodu": "QDRANT_BAGLANTI",
+                        "mesaj": "Test",
+                        "kullanici_id": None
+                    },
+                    dsn=hata_dsn
+                )
+
+                assert con.execute("""
+                    SELECT kullanici_id
+                    FROM hata_kaydi
+                    ORDER BY hata_id DESC
+                    LIMIT 1
+                """).fetchone()[0] is None
+
+                print("BASARILI: Oturumsuz Qdrant hata kaydi")
+
+                assert qdrant_hata_kaydet(
+                    {
+                        "islem_adi": "ara",
+                        "kaynak_veritabani": "qdrant",
+                        "hata_kodu": "BILINMEYEN_KOD"
+                    },
+                    dsn=hata_dsn
+                )
+
+                assert con.execute("""
+                    SELECT hata_kodu
+                    FROM hata_kaydi
+                    ORDER BY hata_id DESC
+                    LIMIT 1
+                """).fetchone()[0] == "QDRANT_BEKLENMEYEN"
+
+                print("BASARILI: Bilinmeyen Qdrant hata kodu")
+
+                import sys
+
+                if "--qdrant" in sys.argv:
+
+                    from qdrant_client.http.exceptions import (
+                        UnexpectedResponse,
+                        ResponseHandlingException
+                    )
+
+                    from veritabani.qdrant import hata as qh
+                    from veritabani.qdrant.depo import QdrantDeposu
+
+                    from veritabani.qdrant_hata_entegrasyonu import (
+                        qdrant_hata_yazicisini_ayarla
+                    )
+
+                    class BozukIstemci:
+
+                        def __init__(self, hata):
+                            self.hata = hata
+                            self.deneme = 0
+
+                        def query_points(self, *args, **kwargs):
+                            self.deneme += 1
+                            raise self.hata
+
+                    def qdrant_hatasi_bekle(istemci, kod):
+
+                        q_depo = QdrantDeposu(
+                            "test_koleksiyon",
+                            istemci=istemci
+                        )
+
+                        try:
+                            q_depo.ara(e0, "clip", 3, Filtre())
+
+                        except qh.DepoHatasi as hata:
+                            assert hata.kod == kod
+                            assert hata.islem == "ara"
+
+                        else:
+                            raise AssertionError(
+                                "Qdrant hatasi bekleniyordu."
+                            )
+
+                    oturum = {"kullanici_id": hekim_id}
+
+                    qdrant_hata_yazicisini_ayarla(
+                        lambda: oturum["kullanici_id"],
+                        dsn=hata_dsn
+                    )
+
+                    try:
+
+                        onceki = hata_sayisi()
+
+                        istemci = BozukIstemci(
+                            UnexpectedResponse(
+                                401,
+                                "Test",
+                                b"GIZLI_TEST_BILGISI",
+                                None
+                            )
+                        )
+
+                        qdrant_hatasi_bekle(
+                            istemci,
+                            qh.YETKI
+                        )
+
+                        assert istemci.deneme == 1
+                        assert hata_sayisi() == onceki + 1
+
+                        kayit = con.execute("""
+                            SELECT kaynak_veritabani,
+                                   hata_kodu,
+                                   mesaj,
+                                   kullanici_id
+                            FROM hata_kaydi
+                            ORDER BY hata_id DESC
+                            LIMIT 1
+                        """).fetchone()
+
+                        assert kayit == (
+                            "qdrant",
+                            qh.YETKI,
+                            HATA_MESAJLARI[qh.YETKI],
+                            hekim_id
+                        )
+
+                        print("BASARILI: Gercek Qdrant callback")
+
+                        oturum["kullanici_id"] = None
+
+                        istemci = BozukIstemci(
+                            ResponseHandlingException(
+                                "Test baglanti hatasi"
+                            )
+                        )
+
+                        qdrant_hatasi_bekle(
+                            istemci,
+                            qh.BAGLANTI
+                        )
+
+                        assert istemci.deneme == 3
+                        assert hata_sayisi() == onceki + 2
+
+                        kayit = con.execute("""
+                            SELECT hata_kodu, kullanici_id
+                            FROM hata_kaydi
+                            ORDER BY hata_id DESC
+                            LIMIT 1
+                        """).fetchone()
+
+                        assert kayit == (qh.BAGLANTI, None)
+
+                        print("BASARILI: Uc deneme sonrasi tek hata kaydi")
+                        print("BASARILI: Guncel oturum kimligi")
+
+                        with patch(
+                            "veritabani.qdrant_hata_entegrasyonu.hata_kaydet",
+                            return_value=False
+                        ):
+
+                            istemci = BozukIstemci(
+                                UnexpectedResponse(
+                                    404, "Test", b"", None
+                                )
+                            )
+
+                            qdrant_hatasi_bekle(
+                                istemci,
+                                qh.KOLEKSIYON_YOK
+                            )
+
+                        assert hata_sayisi() == onceki + 2
+
+                        print("BASARILI: Kayit basarisiz olsa da asil hata korundu")
+
+                    finally:
+
+                        qh.kayit_yazicisini_ayarla(
+                            None,
+                            lambda: None
+                        )
+
+                    print("GERCEK QDRANT CALLBACK TESTLERI BASARILI")
+
+                print("QDRANT HATA ENTEGRASYON TESTLERI BASARILI")
+
                 print(
                     "\nTUM HATA ENTEGRASYON TESTLERI BASARILI"
                 )

@@ -144,6 +144,8 @@ def test_guncelle_sil_esitleme():
     rap = d.esitleme_raporu([f"img{i}" for i in range(11)] + ["img99"])
     assert rap["eksik"] == ["img2", "img99"] and rap["fazla"] == [] and not rap["tutarli"]
     assert d.esitleme_raporu(d.kimlikler())["tutarli"]
+    assert d.kimlikler(kopyalar_dahil=False) == d.kimlikler() - {"img8"}       # ortak arayuz
+    hata_bekle(lambda: d.kimlikler(False), TypeError)                         # yalniz anahtar sozcuk
     print("5. guncelle / sil / kimlikler / esitleme_raporu")
 
 
@@ -154,7 +156,10 @@ def test_olasi_kopyalar():
     assert c[0]["ayni_lezyon"] is True and c[0]["benzerlik"] >= 0.99
     assert d.olasi_kopyalar("clip", esik=0.9999999) == []
     assert all("img8" not in (x["goruntu_a"], x["goruntu_b"]) for x in d.olasi_kopyalar("clip", 0.0))
-    print("6. olasi_kopyalar: ciftler, kopya_mi haric, esik")
+    assert [(a["goruntu_a"], a["goruntu_b"]) for a in d.olasi_kopyalar("clip", 0.99, komsu_sayisi=1)] \
+        == [("img0", "img10")]                                                # tek komsu yeter
+    hata_bekle(lambda: d.olasi_kopyalar("clip", 0.99, 5), TypeError)         # komsu_sayisi anahtar sozcuk
+    print("6. olasi_kopyalar: ciftler, kopya_mi haric, esik, komsu_sayisi")
 
 
 class _Bozuk:

@@ -181,12 +181,14 @@ class QdrantDeposu(VakaDeposu):
         return True
 
     @korumali
-    def kimlikler(self, parca: int = 1000) -> set[str]:
-        # Koleksiyondaki tum goruntu_id'ler (kopyalar dahil) - eslestirme icin
+    def kimlikler(self, *, kopyalar_dahil: bool = True, parca: int = 1000) -> set[str]:
+        # Ortak arayuz: varsayilan kopyalar dahil tum goruntu_id'ler (eslestirme icin);
+        # kopyalar_dahil=False ise yalniz kopya_mi olmayanlar
+        filtre = None if kopyalar_dahil else self._kopyasiz()
         sonuc, sonraki = set(), None
         while True:
             noktalar, sonraki = self.c.scroll(
-                self.koleksiyon, limit=parca, offset=sonraki,
+                self.koleksiyon, limit=parca, offset=sonraki, scroll_filter=filtre,
                 with_payload=["goruntu_id"], with_vectors=False)
             sonuc.update(p.payload["goruntu_id"] for p in noktalar)
             if sonraki is None:
@@ -229,10 +231,11 @@ class QdrantDeposu(VakaDeposu):
         return sorted(sonuc.values(), key=lambda c: -c["benzerlik"])
 
     @korumali
-    def olasi_kopyalar(self, model: str = "clip", esik: float = 0.99,
-                       parca: int = 256) -> list[dict]:
+    def olasi_kopyalar(self, model: str = "clip", esik: float = 0.99, *,
+                       komsu_sayisi: int = 10, parca: int = 256) -> list[dict]:
         # DBR-99 (tum arsiv): her kayit icin toplu en yakin komsu sorgusu. Kopya
         # isaretli (kopya_mi) kayitlar dahil edilmez; ayni cift bir kez raporlanir.
+        # komsu_sayisi: kaydin kendisi haric bakilan komsu sayisi (ortak arayuz)
         sonuc, sonraki = {}, None
         while True:
             noktalar, sonraki = self.c.scroll(
@@ -242,7 +245,7 @@ class QdrantDeposu(VakaDeposu):
             if noktalar:
                 yanit = self.c.query_batch_points(self.koleksiyon, requests=[
                     m.QueryRequest(query=p.vector[model] if isinstance(p.vector, dict)
-                                   else p.vector, using=model, limit=3,
+                                   else p.vector, using=model, limit=komsu_sayisi + 1,   # +1: kendisi
                                    filter=self._kopyasiz(), score_threshold=esik,
                                    with_payload=["goruntu_id", "lezyon_id"])
                     for p in noktalar])

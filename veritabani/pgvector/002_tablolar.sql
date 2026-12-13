@@ -138,7 +138,7 @@ CREATE TABLE sorgu_sonucu (
     sorgu_id BIGINT NOT NULL,
     goruntu_id VARCHAR(255) NOT NULL,
     sira INTEGER NOT NULL,
-    benzerlik_skoru NUMERIC(7,6) NOT NULL, 
+    benzerlik_skoru NUMERIC(7,6) NOT NULL,
     ilgili_mi BOOLEAN,
 
     PRIMARY KEY (sorgu_id, goruntu_id),
@@ -154,7 +154,7 @@ CREATE TABLE sorgu_sonucu (
 CREATE TABLE geri_bildirim (
     geribildirim_id BIGSERIAL PRIMARY KEY,
     faydali_mi BOOLEAN NOT NULL,
-    yorum TEXT, 
+    yorum TEXT,
     zaman TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     sorgu_id BIGINT NOT NULL,
     hekim_id INTEGER NOT NULL,

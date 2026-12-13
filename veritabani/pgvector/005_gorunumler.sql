@@ -31,7 +31,7 @@ WITH yas_verileri AS (
         l.kotu_huylu
     FROM goruntu g
     JOIN lezyon l ON g.lezyon_id = l.lezyon_id
-    WHERE g.kopya_mi = FALSE  
+    WHERE g.kopya_mi = FALSE
 )
 SELECT
     yas_grubu,
@@ -342,4 +342,3 @@ CROSS JOIN LATERAL (
 WHERE f.aktif IS TRUE
   AND current_setting('app.rol', true) = 'yonetici'
 GROUP BY f.filtre;
-

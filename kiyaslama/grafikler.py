@@ -23,7 +23,7 @@ BOYUTLAR = (9, 8, 7)                # baslik/eksen etiketi, aciklama, tik etiket
 # sistem -> (gosterilen ad, renk, cizgi, isaret)
 STIL = {
     "qdrant":              ("Qdrant HNSW (m=16)", "#0b3d91", "-", "o"),
-    "qdrant_int8_os3":     ("Qdrant INT8 + yeniden puanlama", "#3d85c6", "--", "s"),
+    "qdrant_int8_os3":     ("Qdrant INT8 (oversampling ×3)", "#3d85c6", "--", "s"),
     "qdrant_m32":          ("Qdrant HNSW m=32", "#4a90d0", "--", "D"),
     "pg_hnsw_m16":         ("pgvector HNSW (m=16)", "#b34a00", "-", "o"),
     "pg_hnsw_m8":          ("pgvector HNSW m=8", "#d27a1f", ":", "^"),
@@ -100,6 +100,10 @@ def dogruluk_gecikme(df: pd.DataFrame, model: str):
 
 def boyut_kurulum(df: pd.DataFrame, model: str):
     ilk = df.sort_values("ef_search").groupby("sistem", as_index=False).first()
+    # oversampling varyantlari int8 ile ayni koleksiyonu kullanir: kurulum suresi tek kez olculur
+    int8 = ilk.loc[ilk["sistem"] == "qdrant_int8", "kurulum_s"]
+    if len(int8):
+        ilk.loc[(ilk["sistem"] == "qdrant_int8_os3") & ilk["kurulum_s"].isna(), "kurulum_s"] = int8.iloc[0]
     sirali = [s for s in ["pg_halfvec_hnsw_m16", "pg_tam", "pg_hnsw_m16", "pg_ivfflat", "qdrant", "qdrant_int8_os3"]
               if s in set(ilk["sistem"])]
     ilk = ilk.set_index("sistem").loc[sirali]
@@ -127,7 +131,7 @@ def boyut_kurulum(df: pd.DataFrame, model: str):
 
 CONC = [  # (sistem, ef_search, gosterilen ad, renk, cizgi, isaret)
     ("qdrant", 128, "Qdrant HNSW ef=128", "#0b3d91", "-", "o"),
-    ("qdrant_int8_os3", 128, "Qdrant INT8 ef=128", "#3d85c6", "--", "s"),
+    ("qdrant_int8_os3", 128, "Qdrant INT8 ×3 ef=128", "#3d85c6", "--", "s"),
     ("pg_hnsw_m16", 128, "pgvector HNSW ef=128", "#b34a00", "-", "o"),
     ("pg_hnsw_m16", 40, "pgvector HNSW ef=40", "#b34a00", "--", "^"),
     ("pg_halfvec_hnsw_m16", 128, "pgvector halfvec ef=128", "#7b3f98", "-.", "v"),

@@ -278,41 +278,60 @@ class PgvectorIslemleri:
 
     def kimlikler(
         self,
-        model: str | None = None
+        model: str | None = None,
+        *,
+        kopyalar_dahil: bool = True
     ) -> set[str]:
+
+        if type(kopyalar_dahil) is not bool:
+            raise ValueError(
+                "Kopya tercihi boolean olmali."
+            )
 
         with self._baglan() as con:
 
             with con.cursor() as cursor:
 
-                if model is None:
+                sql = """
+                    SELECT DISTINCT v.goruntu_id
+                    FROM goruntu_vektoru v
+                    JOIN goruntu g
+                        ON g.goruntu_id = v.goruntu_id
+                    WHERE (%s OR g.kopya_mi = FALSE)
+                """
 
-                    cursor.execute("""
-                        SELECT DISTINCT goruntu_id
-                        FROM goruntu_vektoru
-                    """)
+                parametreler = [kopyalar_dahil]
 
-                else:
+                if model is not None:
 
                     bilgi = self._model_bilgisi(
                         cursor,
                         model
                     )
 
-                    cursor.execute("""
-                        SELECT DISTINCT goruntu_id
-                        FROM goruntu_vektoru
-                        WHERE model_id = %s
-                    """, (
-                        bilgi["model_id"],
-                    ))
+                    sql += " AND v.model_id = %s"
+
+                    parametreler.append(
+                        bilgi["model_id"]
+                    )
+
+                cursor.execute(sql, parametreler)
 
                 return {
                     satir["goruntu_id"]
                     for satir in cursor.fetchall()
                 }
 
-    def goruntu_kimlikleri(self) -> set[str]:
+    def goruntu_kimlikleri(
+        self,
+        *,
+        kopyalar_dahil: bool = True
+    ) -> set[str]:
+
+        if type(kopyalar_dahil) is not bool:
+            raise ValueError(
+                "Kopya tercihi boolean olmali."
+            )
 
         with self._baglan() as con:
 
@@ -321,7 +340,8 @@ class PgvectorIslemleri:
                 cursor.execute("""
                     SELECT goruntu_id
                     FROM goruntu
-                """)
+                    WHERE (%s OR kopya_mi = FALSE)
+                """, (kopyalar_dahil,))
 
                 return {
                     satir["goruntu_id"]

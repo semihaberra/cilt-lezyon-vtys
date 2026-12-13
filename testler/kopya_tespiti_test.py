@@ -342,6 +342,115 @@ def main():
                     "BASARILI: BiomedCLIP model secimi"
                 )
 
+                ortak = depo.olasi_kopyalar()
+
+                ortak_beklenen = {
+                    frozenset((g0, g2)),
+                    frozenset((g3, g4))
+                }
+
+                assert {
+                    frozenset((s["goruntu_a"], s["goruntu_b"]))
+                    for s in ortak
+                } == ortak_beklenen
+
+                assert len(ortak) == 2
+
+                print("BASARILI: Ortak kopya adaylari")
+
+                lezyonlar = {
+                    k["goruntu_id"]: k["lezyon_id"]
+                    for k in kayitlar
+                }
+
+                for s in ortak:
+
+                    assert set(s) == {
+                        "goruntu_a",
+                        "goruntu_b",
+                        "benzerlik",
+                        "ayni_lezyon"
+                    }
+
+                    assert s["goruntu_a"] < s["goruntu_b"]
+
+                    assert s["benzerlik"] >= 0.99
+
+                    assert s["ayni_lezyon"] == (
+                        lezyonlar[s["goruntu_a"]]
+                        == lezyonlar[s["goruntu_b"]]
+                    )
+
+                    assert g1 not in (
+                        s["goruntu_a"],
+                        s["goruntu_b"]
+                    )
+
+                print("BASARILI: Ortak sonuc bicimi ve ayni lezyon bilgisi")
+                print("BASARILI: Isaretli kopyalar tamamen haric tutuldu")
+
+                assert depo.olasi_kopyalar(
+                    model="biomedclip"
+                ) == []
+
+                print("BASARILI: Ortak BiomedCLIP kopya filtresi")
+
+                yuksek = depo.olasi_kopyalar(
+                    esik=0.9999
+                )
+
+                assert {
+                    frozenset((s["goruntu_a"], s["goruntu_b"]))
+                    for s in yuksek
+                } == {frozenset((g3, g4))}
+
+                print("BASARILI: Ortak benzerlik esigi")
+
+                reddedilmeli(
+                    lambda: depo.olasi_kopyalar(esik=1.5),
+                    "Ortak metotta gecersiz esik reddedildi"
+                )
+
+                reddedilmeli(
+                    lambda: depo.olasi_kopyalar(komsu_sayisi=0),
+                    "Ortak metotta gecersiz komsu sayisi reddedildi"
+                )
+
+                from veritabani.pgvector_guvenli_depo import (
+                    GuvenliPgvectorDeposu
+                )
+
+                guvenli = GuvenliPgvectorDeposu(
+                    test_dsn,
+                    exact_search=True
+                )
+
+                assert guvenli.olasi_kopyalar() == ortak
+
+                print("BASARILI: Guvenli depo ortak kopya metodu")
+
+                tum = {
+                    k["goruntu_id"]
+                    for k in kayitlar
+                }
+
+                assert depo.kimlikler() == tum
+                assert depo.goruntu_kimlikleri() == tum
+
+                assert depo.kimlikler(
+                    kopyalar_dahil=False
+                ) == tum - {g1}
+
+                assert depo.goruntu_kimlikleri(
+                    kopyalar_dahil=False
+                ) == tum - {g1}
+
+                assert depo.say() == 999
+                assert depo.say(True) == 1000
+
+                print("BASARILI: Kimlik ve sayim uyumu")
+                print("ORTAK DEPO TESTLERI BASARILI")
+
                 ornek1 = olasi_kopya_ornek(
                     depo,
                     ornek_sayisi=100,

@@ -53,9 +53,40 @@ class VakaDeposu(ABC):
         pass
 
     @abstractmethod
-    def say(self) -> int:
+    def say(self, kopyalar_dahil: bool = False) -> int:
         pass
 
     @abstractmethod
     def toplu_yukle(self, kayitlar: Iterable[Any]) -> int:
+        pass
+
+    @abstractmethod
+    def guncelle(
+        self,
+        goruntu_id: str,
+        payload: dict | None = None,
+        vektorler: dict | None = None
+    ) -> bool:
+        pass
+
+    @abstractmethod
+    def sil(self, goruntu_id: str) -> bool:
+        pass
+
+    @abstractmethod
+    def kimlikler(
+        self,
+        *,
+        kopyalar_dahil: bool = True
+    ) -> set[str]:
+        pass
+
+    @abstractmethod
+    def olasi_kopyalar(
+        self,
+        model: str = "clip",
+        esik: float = 0.99,
+        *,
+        komsu_sayisi: int = 10
+    ) -> list[dict]:
         pass

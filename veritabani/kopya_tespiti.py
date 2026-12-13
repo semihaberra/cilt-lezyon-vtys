@@ -14,7 +14,8 @@ def _kopya_tara(
     ornek_sayisi: int | None = None,
     tohum: int = 42,
     bilinenleri_dahil: bool = False,
-    plan: bool = False
+    plan: bool = False,
+    kopyasiz: bool = False
 ):
 
     if (
@@ -91,12 +92,15 @@ def _kopya_tara(
                     v.goruntu_id
                 """
 
+            ortak_sutun = ", BOOL_OR(ayni_lezyon) AS ayni_lezyon" if kopyasiz else ""
+
             sorgu = f"""
                 WITH kaynaklar AS MATERIALIZED (
 
                     SELECT
                         v.goruntu_id,
                         v.vektor,
+                        g.lezyon_id,
                         COALESCE(
                             g.kopya_asil_id,
                             g.goruntu_id
@@ -108,6 +112,7 @@ def _kopya_tara(
                         ON g.goruntu_id = v.goruntu_id
 
                     WHERE v.model_id = {model_id}
+                      AND (%(kopyasiz)s = FALSE OR g.kopya_mi = FALSE)
 
                     ORDER BY {siralama}
 
@@ -130,6 +135,7 @@ def _kopya_tara(
                         ) AS goruntu_id_2,
 
                         komsu.uzaklik,
+                        (kaynak.lezyon_id = komsu.lezyon_id) AS ayni_lezyon,
 
                         (
                             kaynak.asil_id
@@ -142,6 +148,7 @@ def _kopya_tara(
 
                         SELECT
                             v2.goruntu_id,
+                            g2.lezyon_id,
 
                             v2.vektor <=> kaynak.vektor
                                 AS uzaklik,
@@ -158,6 +165,7 @@ def _kopya_tara(
                                v2.goruntu_id
 
                         WHERE v2.model_id = {model_id}
+                          AND (%(kopyasiz)s = FALSE OR g2.kopya_mi = FALSE)
 
                           AND v2.goruntu_id
                               <> kaynak.goruntu_id
@@ -191,7 +199,7 @@ def _kopya_tara(
                     1.0 - MIN(uzaklik)
                         AS benzerlik,
 
-                    bilinen_kopya
+                    bilinen_kopya{ortak_sutun}
 
                 FROM adaylar
 
@@ -211,7 +219,8 @@ def _kopya_tara(
                 "komsu_sayisi": komsu_sayisi,
                 "ornek_sayisi": ornek_sayisi,
                 "tohum": tohum,
-                "bilinenleri_dahil": bilinenleri_dahil
+                "bilinenleri_dahil": bilinenleri_dahil,
+                "kopyasiz": kopyasiz
             }
 
             if plan:
@@ -392,3 +401,30 @@ def uzaklik_matrisi(
                 )
 
             return matris
+
+
+def ortak_olasi_kopyalar(
+    depo: PgvectorDeposu,
+    model: str = "clip",
+    esik: float = 0.99,
+    *,
+    komsu_sayisi: int = 10
+) -> list[dict]:
+
+    satirlar = _kopya_tara(
+        depo,
+        model=model,
+        esik=esik,
+        komsu_sayisi=komsu_sayisi,
+        kopyasiz=True
+    )
+
+    return [
+        {
+            "goruntu_a": satir["goruntu_id_1"],
+            "goruntu_b": satir["goruntu_id_2"],
+            "benzerlik": float(satir["benzerlik"]),
+            "ayni_lezyon": bool(satir["ayni_lezyon"])
+        }
+        for satir in satirlar
+    ]

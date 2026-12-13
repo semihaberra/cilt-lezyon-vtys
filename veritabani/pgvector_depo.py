@@ -420,6 +420,23 @@ class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
             gruplu=True
         )
 
+    def olasi_kopyalar(
+        self,
+        model: str = "clip",
+        esik: float = 0.99,
+        *,
+        komsu_sayisi: int = 10
+    ) -> list[dict]:
+
+        from veritabani.kopya_tespiti import ortak_olasi_kopyalar
+
+        return ortak_olasi_kopyalar(
+            self,
+            model=model,
+            esik=esik,
+            komsu_sayisi=komsu_sayisi
+        )
+
     def say(self, kopyalar_dahil: bool = False) -> int:
 
         with self._baglan() as baglanti:

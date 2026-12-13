@@ -73,6 +73,21 @@ class GuvenliPgvectorDeposu(PgvectorDeposu):
         )
 
     @hata_korumasi(tekrar_guvenli=True)
+    def olasi_kopyalar(
+        self,
+        model: str = "clip",
+        esik: float = 0.99,
+        *,
+        komsu_sayisi: int = 10
+    ) -> list[dict]:
+
+        return super().olasi_kopyalar(
+            model=model,
+            esik=esik,
+            komsu_sayisi=komsu_sayisi
+        )
+
+    @hata_korumasi(tekrar_guvenli=True)
     def say(self, kopyalar_dahil=False):
 
         return super().say(
@@ -104,14 +119,28 @@ class GuvenliPgvectorDeposu(PgvectorDeposu):
         )
 
     @hata_korumasi(tekrar_guvenli=True)
-    def kimlikler(self, model=None):
+    def kimlikler(
+        self,
+        model=None,
+        *,
+        kopyalar_dahil=True
+    ):
 
-        return super().kimlikler(model)
+        return super().kimlikler(
+            model,
+            kopyalar_dahil=kopyalar_dahil
+        )
 
     @hata_korumasi(tekrar_guvenli=True)
-    def goruntu_kimlikleri(self):
+    def goruntu_kimlikleri(
+        self,
+        *,
+        kopyalar_dahil=True
+    ):
 
-        return super().goruntu_kimlikleri()
+        return super().goruntu_kimlikleri(
+            kopyalar_dahil=kopyalar_dahil
+        )
 
     @hata_korumasi(tekrar_guvenli=False)
     def toplu_yukle(self, kayitlar):

@@ -130,6 +130,24 @@ class QdrantDeposu(VakaDeposu):
         return [self._sonuc(g.hits[0]) for g in r.groups]
 
     @korumali
+    def rrf_ara_yerlesik(self, vektorler: dict, k: int, filtre: Filtre,
+                         aday: int = 50, rrf_k: int = 60) -> list[Sonuc]:
+        # DBR-96 (hizli yol): Qdrant'in yerlesik RRF'si, tek istekte iki modeli birlestirir.
+        # Filtre HER prefetch'e verilir (ust duzey filtre prefetch'e uygulanmaz; yoksa kopya
+        # kayitlar ve filtre disi vakalar adaya girer). Donen Sonuc.benzerlik kosinus degil
+        # RRF puanidir; model basina sira/skor VERMEZ (bunun icin ortak rrf_ara kullanilir).
+        bilinmeyen = set(vektorler) - set(VEKTOR_ADLARI)
+        if bilinmeyen or not vektorler:
+            raise ValueError(f"vektorler {VEKTOR_ADLARI} adlarindan en az birini icermeli")
+        f = self._filtre(filtre)
+        r = self.c.query_points(
+            self.koleksiyon,
+            prefetch=[m.Prefetch(query=[float(x) for x in v], using=ad, limit=aday, filter=f)
+                      for ad, v in vektorler.items()],
+            query=m.RrfQuery(rrf=m.Rrf(k=rrf_k)), limit=k, with_payload=True)
+        return [self._sonuc(p) for p in r.points]
+
+    @korumali
     def _yukle_parca(self, noktalar):
         # Ayni sabit kimlikle ekle-guncelle: yeniden deneme veriyi cogaltmaz (DBR-106)
         self.c.upsert(self.koleksiyon, points=noktalar, wait=True)

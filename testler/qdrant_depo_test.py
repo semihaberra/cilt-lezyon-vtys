@@ -256,10 +256,33 @@ def test_okuma_anahtari():
     print("9. salt_okuma: okuma anahtari kullanilir, tanimli degilse hata")
 
 
+def test_rrf_yerlesik():
+    d, ks = kur()
+    q = {a: ks[3]["vektorler"][a] for a in ("clip", "biomedclip")}
+
+    def python_rrf(f, k=5, aday=8, rrf_k=60):                    # referans: Python'da birlestirme
+        puan = {}
+        for a in q:
+            for i, s in enumerate(d.ara(q[a], a, aday, f), 1):
+                puan[s.goruntu_id] = puan.get(s.goruntu_id, 0) + 1 / (rrf_k + i)
+        return [g for g, _ in sorted(puan.items(), key=lambda x: -x[1])[:k]]
+
+    for f in (Filtre(), Filtre(cinsiyet="M"), Filtre(haric_lezyon="L3"), Filtre(yalniz_bilinen=True)):
+        yer = [x.goruntu_id for x in d.rrf_ara_yerlesik(q, 5, f, aday=8)]
+        assert yer == python_rrf(f), (f, yer, python_rrf(f))     # ayni siralama
+    r = d.rrf_ara_yerlesik(q, 5, Filtre(), aday=8)
+    assert r[0].goruntu_id == "img3" and all(x.goruntu_id != "img8" for x in r)   # kopya yok
+    assert [x.benzerlik for x in r] == sorted((x.benzerlik for x in r), reverse=True)
+    assert d.rrf_ara_yerlesik({"clip": q["clip"]}, 3, Filtre())[0].goruntu_id == "img3"  # tek model
+    hata_bekle(lambda: d.rrf_ara_yerlesik({"bilinmeyen": q["clip"]}, 3, Filtre()), ValueError)
+    hata_bekle(lambda: d.rrf_ara_yerlesik({}, 3, Filtre()), ValueError)
+    print("10. rrf_ara_yerlesik: filtre prefetch'te, siralama Python RRF ile ayni, kopya yok")
+
+
 def main():
     for t in (test_yukleme_ve_sayim, test_ara, test_filtreler, test_gruplu_ara,
               test_guncelle_sil_esitleme, test_olasi_kopyalar, test_hata_esleme,
-              test_hata_gunlugunde_ham_ayrinti_yok, test_okuma_anahtari):
+              test_hata_gunlugunde_ham_ayrinti_yok, test_okuma_anahtari, test_rrf_yerlesik):
         t()
     print("TUM TESTLER GECTI")
 

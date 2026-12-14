@@ -6,8 +6,8 @@ import json
 from kimlik import rol_gerekli
 from sahte_depo import SahteDepo, Filtre, VERI
 from sahte_sorgu import sorgu_kaydet, sorgu_detayi
-from bilesenler import (sonuc_karti, ilgi_kutusu, ilgi_hatasi_goster,
-                        geri_bildirim_formu)
+from bilesenler import (SIRALAMALAR, sirala, kotu_huylu_ozeti, sonuc_karti, ilgi_kutusu,
+                        ilgi_hatasi_goster, geri_bildirim_formu)
 from goruntu_isleme.kalite import denetle, GoruntuHatasi
 
 rol_gerekli("hekim")
@@ -122,14 +122,19 @@ if sonuclar is not None:
         st.warning("Arama kaydedilemedi; geri bildirim ve paylaşım bu arama için kullanılamıyor.")
     ilgi_hatasi_goster()
 
+    # Kartlar: benzerlik sirasi 'sira' alaninda tutulur, hekim baska bir siraya gore dizebilir (FR-30)
+    kartlar = [{**s.__dict__, "sira": i} for i, s in enumerate(sonuclar, start=1)]
+    kotu_huylu_ozeti(kartlar)
+    secim = st.selectbox("Sırala", SIRALAMALAR, key="arama_siralama")
+    sorgu_resmi = img if dosya is not None else None
+
     sutunlar = st.columns(5)
-    for i, s in enumerate(sonuclar):
+    for i, s in enumerate(sirala(kartlar, secim)):
         with sutunlar[i % 5]:
             with st.container(border=True):
-                sonuc_karti(i + 1, s.goruntu_id, s.teshis, s.kotu_huylu, s.benzerlik,
-                            s.yas, s.cinsiyet, s.bolge, str(VERI / s.dosya_yolu))
+                sonuc_karti(s, str(VERI / s["dosya_yolu"]), sorgu_resmi, anahtar="arama")
                 if sorgu_id is not None:
-                    ilgi_kutusu(sorgu_id, hekim["id"], s.goruntu_id)
+                    ilgi_kutusu(sorgu_id, hekim["id"], s["goruntu_id"])
 
     if sorgu_id is not None:
         st.divider()

@@ -46,14 +46,72 @@ def ilgi_hatasi_goster():
         st.error("İşaret kaydedilemedi. Lütfen tekrar deneyin.")
 
 
-def sonuc_karti(sira, goruntu_id, teshis, kotu_huylu, benzerlik, yas, cinsiyet, bolge, resim_yolu):
+# --- Siralama (FR-30) ---
+SIRALAMALAR = ["Benzerlik", "Yaş (küçükten büyüğe)", "Yaş (büyükten küçüğe)", "Teşhis (A–Z)",
+               "Önce kötü huylular"]
+_ALFABE = "abcçdefgğhıijklmnoöprsştuüvyz"
+
+
+def _turkce_anahtar(metin):
+    # Turkce harfleri dogru sirada dizmek icin (c, ç, d ... s, ş, t ...)
+    return [(_ALFABE.index(h) if h in _ALFABE else 100 + ord(h)) for h in metin.lower()]
+
+
+def sirala(sonuclar, secim):
+    """Sonuclar (sozluk listesi) varsayilan olarak benzerlik sirasindadir; 'sira' alani bu sirayi tutar.
+    Yasi bilinmeyenler yas siralamasinda her zaman sona gelir."""
+    if secim == "Yaş (küçükten büyüğe)":
+        return sorted(sonuclar, key=lambda s: (s["yas"] is None, s["yas"] or 0, s["sira"]))
+    if secim == "Yaş (büyükten küçüğe)":
+        return sorted(sonuclar, key=lambda s: (s["yas"] is None, -(s["yas"] or 0), s["sira"]))
+    if secim == "Teşhis (A–Z)":
+        return sorted(sonuclar, key=lambda s: (_turkce_anahtar(s["teshis"]), s["sira"]))
+    if secim == "Önce kötü huylular":
+        return sorted(sonuclar, key=lambda s: (not s["kotu_huylu"], s["sira"]))
+    return sorted(sonuclar, key=lambda s: s["sira"])
+
+
+def kotu_huylu_ozeti(sonuclar):
+    """FR-33: kac sonucun kotu huylu teshisli oldugunu ustte belirtir."""
+    n = sum(1 for s in sonuclar if s["kotu_huylu"])
+    if n:
+        st.markdown(f":red[**{len(sonuclar)} sonuçtan {n} tanesi kötü huylu teşhisli.**] "
+                    "Bu sonuçlar kırmızı etiketle işaretlidir.")
+
+
+def _yas_metni(yas):
+    return f"{int(yas)} yaş" if yas is not None else "yaş bilinmiyor"
+
+
+# --- Buyuk gorunum ve sorguyla yan yana karsilastirma (FR-32, FR-34) ---
+@st.dialog("Sonuç ayrıntısı", width="large")
+def buyuk_gorunum(s, resim_yolu, sorgu_resmi=None):
+    if sorgu_resmi is not None:
+        sol, sag = st.columns(2)
+        sol.image(sorgu_resmi, caption="Sorgu görüntüsü", width="stretch")
+        sag.image(resim_yolu, caption=f"{s['sira']}. sonuç", width="stretch")
+    else:
+        st.image(resim_yolu, width="stretch")
+    if s["kotu_huylu"]:
+        st.error("Kötü huylu teşhisli vaka", icon=":material/warning:")
+    st.markdown(
+        f"**Teşhis:** {s['teshis']}  \n"
+        f"**Benzerlik:** {s['benzerlik']:.3f} (benzerlik sırası: {s['sira']})  \n"
+        f"**Yaş · cinsiyet · bölge:** {_yas_metni(s['yas'])} · {s['cinsiyet']} · {s['bolge']}  \n"
+        f"**Görüntü:** {s['goruntu_id']} · **Lezyon:** {s['lezyon_id']}")
+    st.caption("Bu sistem teşhis koymaz, karar destek amaçlıdır.")
+
+
+def sonuc_karti(s, resim_yolu, sorgu_resmi=None, anahtar=""):
+    """FR-31 sonuc karti; kotu huylular kirmizi etiketli (FR-33), 'Büyüt' ile ayrinti (FR-32, FR-34)."""
     st.image(resim_yolu)
-    etiket = " :red[● kötü huylu]" if kotu_huylu else ""
-    st.markdown(f"**{sira}. {teshis}**{etiket}")
-    st.caption(f"Benzerlik: {benzerlik:.2f}")
-    yas_metni = f"{int(yas)} yaş" if yas is not None else "yaş bilinmiyor"
-    st.write(f"{yas_metni} · {cinsiyet} · {bolge}")
-    st.caption(goruntu_id)
+    etiket = " :red[**▲ kötü huylu**]" if s["kotu_huylu"] else ""
+    st.markdown(f"**{s['sira']}. {s['teshis']}**{etiket}")
+    st.caption(f"Benzerlik: {s['benzerlik']:.2f}")
+    st.write(f"{_yas_metni(s['yas'])} · {s['cinsiyet']} · {s['bolge']}")
+    st.caption(s["goruntu_id"])
+    if st.button("Büyüt", key=f"buyut_{anahtar}_{s['goruntu_id']}"):
+        buyuk_gorunum(s, resim_yolu, sorgu_resmi)
 
 
 def geri_bildirim_formu(sorgu_id, hekim_id, mevcut=None):

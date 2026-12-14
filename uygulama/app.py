@@ -23,7 +23,8 @@ else:
                     st.Page("sayfalar/gecmis.py", title="Geçmiş aramalar"),
                     st.Page("sayfalar/paylasim.py", title="Paylaşımlar")]
     elif kullanici["rol"] == "hasta":
-        sayfalar = [st.Page("sayfalar/hasta_ozet.py", title="Paylaşılan sonuçlar")]
+         sayfalar = [st.Page("sayfalar/hasta_ozet.py", title="Paylaşılan sonuçlar"),
+                     st.Page("sayfalar/bilgilendirme.py", title="Bilgilendirme")]
     else:
         sayfalar = [st.Page("sayfalar/yonetici.py", title="Yönetim")]
 

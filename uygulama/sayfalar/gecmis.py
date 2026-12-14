@@ -6,8 +6,8 @@ import streamlit as st
 from kimlik import rol_gerekli
 from sahte_depo import VERI
 from sahte_sorgu import gecmis_sorgular, sorgu_detayi
-from bilesenler import (MODEL_ADLARI, filtre_ozeti, sonuc_karti, ilgi_kutusu,
-                        ilgi_hatasi_goster, geri_bildirim_formu)
+from bilesenler import (MODEL_ADLARI, SIRALAMALAR, filtre_ozeti, sirala, kotu_huylu_ozeti,
+                        sonuc_karti, ilgi_kutusu, ilgi_hatasi_goster, geri_bildirim_formu)
 
 rol_gerekli("hekim")
 hekim = st.session_state["kullanici"]
@@ -56,12 +56,14 @@ sonuclar = detay["sonuclar"]
 if not sonuclar:
     st.info("Bu aramada filtrelere uyan sonuç yoktu.")
 else:
+    kotu_huylu_ozeti(sonuclar)
+    secim = st.selectbox("Sırala", SIRALAMALAR, key="gecmis_siralama")
+    st.caption("Sorgu görüntüsü saklanmadığı için burada yalnızca sonucun büyük görünümü açılır.")
     sutunlar = st.columns(5)
-    for i, s in enumerate(sonuclar):
+    for i, s in enumerate(sirala(sonuclar, secim)):
         with sutunlar[i % 5]:
             with st.container(border=True):
-                sonuc_karti(s["sira"], s["goruntu_id"], s["teshis"], s["kotu_huylu"], s["benzerlik"],
-                            s["yas"], s["cinsiyet"], s["bolge"], str(VERI / s["dosya_yolu"]))
+                sonuc_karti(s, str(VERI / s["dosya_yolu"]), anahtar=f"gecmis_{sorgu_id}")
                 ilgi_kutusu(sorgu_id, hekim["id"], s["goruntu_id"], s["ilgili_mi"])
 
 st.divider()

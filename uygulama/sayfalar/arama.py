@@ -7,7 +7,7 @@ from kimlik import rol_gerekli
 from sahte_depo import SahteDepo, Filtre, VERI
 from sahte_sorgu import sorgu_kaydet, sorgu_detayi
 from bilesenler import (SIRALAMALAR, sirala, kotu_huylu_ozeti, sonuc_karti, ilgi_kutusu,
-                        ilgi_hatasi_goster, geri_bildirim_formu)
+                        ilgi_hatasi_goster, geri_bildirim_formu, sonuc_tablosu, disa_aktar)
 from goruntu_isleme.kalite import denetle, GoruntuHatasi
 
 rol_gerekli("hekim")
@@ -18,6 +18,22 @@ def depo_getir():
     return SahteDepo()              # ileride: depo_olustur()
 
 depo = depo_getir()
+
+
+@st.cache_data
+def ust_veri_kimlikleri():
+    """FR-28 icin: goruntu kimligiyle secilebilecek veri seti kayitlari."""
+    return pd.read_parquet(VERI / "ust_veri.parquet",
+                           columns=["goruntu_id", "lezyon_id", "hasta_id", "dosya_yolu",
+                                    "dosya_var", "kopya_mi"]).set_index("goruntu_id")
+
+
+def veri_seti_kaydi(goruntu_id):
+    tablo = ust_veri_kimlikleri()
+    for aday in (goruntu_id, goruntu_id.upper()):
+        if aday in tablo.index:
+            return aday, tablo.loc[aday]
+    return None, None
 
 @st.cache_data
 def anlamli_alt_sinir(model):
@@ -57,22 +73,57 @@ with st.sidebar:
         st.caption("Model bilgi dosyası bulunamadı (veri/vektorler/), eşik 0'dan başlıyor.")
 
 # --- Görüntü yükleme (FR-01, FR-20, FR-21, FR-23, NFR-27) ---
-dosya = st.file_uploader("Lezyon görüntüsü (JPG/PNG, en fazla 10 MB)", type=["jpg", "jpeg", "png"])
+# Sorgu goruntusu: yuklenen dosya (FR-01) ya da veri setindeki bir goruntunun kimligi (FR-28)
+kaynak = st.radio("Sorgu görüntüsü", ["Görüntü yükle", "Veri setinden seç"], horizontal=True)
+img = None                  # sorgu goruntusu (yuklenen resim ya da veri setindeki dosyanin yolu)
+kaynak_goruntu = None       # veri setinden secildiyse goruntu kimligi
+haric_lezyon = haric_hasta = None
 
-# Yuklenen dosya degisince ya da kaldirilinca eski sonuclari sil
-dosya_kimligi = None if dosya is None else dosya.file_id
-if st.session_state.get("son_dosya") != dosya_kimligi:
+if kaynak == "Görüntü yükle":
+    dosya = st.file_uploader("Lezyon görüntüsü (JPG/PNG, en fazla 10 MB)", type=["jpg", "jpeg", "png"])
+    sorgu_anahtari = None if dosya is None else dosya.file_id
+else:
+    secilen = st.text_input("Görüntü kimliği", placeholder="ör. ISIC_0015719").strip()
+    sorgu_anahtari = f"veri:{secilen}" if secilen else None
+
+# Sorgu goruntusu degisince ya da kaldirilinca eski sonuclari sil
+if st.session_state.get("son_dosya") != sorgu_anahtari:
     st.session_state.pop("sonuclar", None)
     st.session_state.pop("sorgu_id", None)
-    st.session_state["son_dosya"] = dosya_kimligi
+    st.session_state["son_dosya"] = sorgu_anahtari
 
-if dosya is not None:
+if kaynak == "Görüntü yükle" and dosya is not None:
     try:
         img = denetle(dosya.getvalue())         # Semiha'nin kalite denetimi; diske yazmaz
     except GoruntuHatasi as e:
         st.error(str(e))
         st.stop()
-    st.image(img, caption="Sorgu görüntüsü", width=220)
+elif kaynak == "Veri setinden seç" and secilen:
+    try:
+        kimlik, kayit = veri_seti_kaydi(secilen)
+    except FileNotFoundError:
+        st.error("Üst veri dosyası bulunamadı (veri/ust_veri.parquet).")
+        st.stop()
+    if kayit is None:
+        st.error(f"Veri setinde \"{secilen}\" kimlikli bir görüntü bulunamadı. Kimliği kontrol edin.")
+        st.stop()
+    if not bool(kayit["dosya_var"]) or not (VERI / kayit["dosya_yolu"]).is_file():
+        st.error("Bu görüntünün dosyası bu bilgisayarda bulunamadı.")
+        st.stop()
+    img = str(VERI / kayit["dosya_yolu"])
+    kaynak_goruntu = kimlik
+    # Ayni lezyonun ve ayni hastanin diger goruntuleri sonuclara girmez; yoksa sistem
+    # ayni lezyonun baska cekimini "en benzer vaka" olarak getirir.
+    haric_lezyon = kayit["lezyon_id"]
+    haric_hasta = kayit["hasta_id"] if pd.notna(kayit["hasta_id"]) else None
+    st.caption("Aynı lezyonun ve aynı hastanın diğer görüntüleri sonuçlara dahil edilmez.")
+    if bool(kayit["kopya_mi"]):
+        st.info("Bu görüntü veri setinde kopya olarak işaretli; aramada asıl görüntüsüyle aynı "
+                "sonuçları verir.")
+
+if img is not None:
+    st.image(img, caption=f"Sorgu görüntüsü{' · ' + kaynak_goruntu if kaynak_goruntu else ''}",
+             width=220)
 
     if st.button("Ara", type="primary"):
         filtre = Filtre(
@@ -83,8 +134,12 @@ if dosya is not None:
             teshisler=teshisler,
             yalniz_bilinen=yalniz_bilinen,
             min_benzerlik=esik,
+            haric_lezyon=haric_lezyon,
+            haric_hasta=haric_hasta,
         )
         t0 = time.perf_counter()
+        # ileride: vektor yuklenen goruntuden modelle uretilecek; veri setinden secildiyse
+        # o goruntunun kayitli vektoru kullanilacak
         sonuclar = depo.ara(None, model, k, filtre)
         sure_ms = (time.perf_counter() - t0) * 1000
         st.session_state["sonuclar"] = sonuclar
@@ -92,7 +147,8 @@ if dosya is not None:
         # Arama ve sonuclari kaydedilir (gecmis, geri bildirim ve paylasim bu kayda baglanir)
         try:
             st.session_state["sorgu_id"] = sorgu_kaydet(None, hekim["id"], model, filtre,
-                                                        sonuclar, sure_ms, k)
+                                                        sonuclar, sure_ms, k,
+                                                        kaynak_goruntu_id=kaynak_goruntu)
         except (ValueError, PermissionError):
             st.session_state["sorgu_id"] = None
 
@@ -126,7 +182,7 @@ if sonuclar is not None:
     kartlar = [{**s.__dict__, "sira": i} for i, s in enumerate(sonuclar, start=1)]
     kotu_huylu_ozeti(kartlar)
     secim = st.selectbox("Sırala", SIRALAMALAR, key="arama_siralama")
-    sorgu_resmi = img if dosya is not None else None
+    sorgu_resmi = img
 
     sutunlar = st.columns(5)
     for i, s in enumerate(sirala(kartlar, secim)):
@@ -135,6 +191,8 @@ if sonuclar is not None:
                 sonuc_karti(s, str(VERI / s["dosya_yolu"]), sorgu_resmi, anahtar="arama")
                 if sorgu_id is not None:
                     ilgi_kutusu(sorgu_id, hekim["id"], s["goruntu_id"])
+
+    disa_aktar(sonuc_tablosu(kartlar), f"arama_sonuclari_{sorgu_id or 'kayitsiz'}")   # FR-36
 
     if sorgu_id is not None:
         st.divider()

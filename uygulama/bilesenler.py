@@ -1,5 +1,8 @@
 """Arama ve gecmis ekranlarinin ortak parcalari: sonuc karti, ilgili vaka isareti,
 geri bildirim formu, filtre ozeti."""
+import io
+
+import pandas as pd
 import streamlit as st
 
 from goruntu_isleme.sozlukler import bolge_tr, cinsiyet_tr, teshis_tr
@@ -138,3 +141,34 @@ def geri_bildirim_formu(sorgu_id, hekim_id, mevcut=None):
         # Formun kayitli degerle yeniden cizilmesi icin sayfa yenilenir
         st.session_state[f"gb_kaydedildi_{sorgu_id}"] = True
         st.rerun()
+
+
+# --- Sonuc listesinin disa aktarilmasi (FR-36) ---
+def sonuc_tablosu(sonuclar):
+    """Sonuc kartlarini benzerlik sirasina gore tabloya cevirir."""
+    return pd.DataFrame([{
+        "sıra": s["sira"], "görüntü": s["goruntu_id"], "lezyon": s["lezyon_id"],
+        "teşhis": s["teshis"], "kötü huylu": "evet" if s["kotu_huylu"] else "hayır",
+        "benzerlik": round(float(s["benzerlik"]), 3),
+        "yaş": None if s["yas"] is None else int(s["yas"]),
+        "cinsiyet": s["cinsiyet"], "bölge": s["bolge"],
+    } for s in sorted(sonuclar, key=lambda s: s["sira"])]).astype({"yaş": "Int64"})   # bos yas: 20,0 degil 20
+
+
+def disa_aktar(tablo, ad):
+    """Raporlar ekranindakiyle ayni bicimler: Excel'de duzgun acilan CSV, JSON, XLSX.
+    Dosya sunucuda saklanmaz, dogrudan tarayiciya iner."""
+    st.markdown("**Sonuç listesini indir**")
+    c1, c2, c3 = st.columns(3)
+    c1.download_button("CSV", tablo.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
+                       f"{ad}.csv", "text/csv", key=f"csv_{ad}")
+    c2.download_button("JSON", tablo.to_json(orient="records", force_ascii=False, indent=2).encode("utf-8"),
+                       f"{ad}.json", "application/json", key=f"json_{ad}")
+    try:
+        tampon = io.BytesIO()
+        tablo.to_excel(tampon, index=False, sheet_name="sonuclar")
+        c3.download_button("Excel (XLSX)", tampon.getvalue(), f"{ad}.xlsx",
+                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           key=f"xlsx_{ad}")
+    except ImportError:
+        c3.caption("Excel için openpyxl kurulu değil: pip install openpyxl")

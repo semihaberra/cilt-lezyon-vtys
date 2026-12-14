@@ -55,10 +55,10 @@ def _kaydet(islem, kod, ayrinti):
             "islem_adi": islem,
             "kaynak_veritabani": KAYNAK,
             "hata_kodu": kod,
-            "mesaj": str(ayrinti)[:500],
+            "mesaj": str(ayrinti)[:500],   # guvenli aciklama; ham hata ayrintisi gelmez
         })
     except Exception as e:                      # kayit hatasi asil hatayi gizlemesin
-        log.error("FR-66: HataKaydi'na yazilamadi: %s", e)
+        log.error("FR-66: HataKaydi'na yazilamadi (%s)", type(e).__name__)
 
 
 def korumali(islev):
@@ -75,13 +75,13 @@ def korumali(islev):
         try:
             return yeniden(*args, **kwargs)
         except BAGLANTI_HATALARI as e:
-            log.error("FR-66: baglanti hatasi (3 deneme sonrasi): %s", e)
-            _kaydet(islem, BAGLANTI, e)
+            log.error("FR-66: baglanti hatasi (3 deneme sonrasi), islem=%s, tur=%s",
+                      islem, type(e).__name__)
+            _kaydet(islem, BAGLANTI, "Qdrant baglantisi kurulamadi (3 deneme sonrasi)")
             raise DepoHatasi("Vektor veritabanina (Qdrant) baglanilamadi. "
                              "Birkac saniye sonra tekrar deneyin.",
-                             BAGLANTI, islem) from e
+                             BAGLANTI, islem) from None   # ham ayrinti izde de gorunmesin
         except UnexpectedResponse as e:
-            log.error("FR-66: Qdrant HTTP %s: %s", e.status_code, e)
             if e.status_code in (401, 403):
                 kod, mesaj = YETKI, "Qdrant erisim anahtari gecersiz."
             elif e.status_code == 404:
@@ -91,7 +91,9 @@ def korumali(islev):
             else:
                 kod = BEKLENMEYEN
                 mesaj = f"Qdrant beklenmeyen yanit verdi (kod {e.status_code})."
-            _kaydet(islem, kod, e)
-            raise DepoHatasi(mesaj, kod, islem) from e
+            # Ham yanit govdesi ve ayrinti (anahtar, istek icerigi icerebilir) yazilmaz
+            log.error("FR-66: Qdrant HTTP %s, kod=%s, islem=%s", e.status_code, kod, islem)
+            _kaydet(islem, kod, f"{mesaj} (HTTP {e.status_code})")
+            raise DepoHatasi(mesaj, kod, islem) from None
 
     return sarici

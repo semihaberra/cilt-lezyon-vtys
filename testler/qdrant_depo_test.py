@@ -196,9 +196,70 @@ def test_hata_esleme():
     print("7. hata eslemesi: 401/404/400/500, baglanti (3 deneme), kayit yazici")
 
 
+def test_hata_gunlugunde_ham_ayrinti_yok():
+    import io
+    tampon = io.StringIO()
+    isleyici = logging.StreamHandler(tampon)
+    gunluk = logging.getLogger("qdrant_depo")
+    gunluk.addHandler(isleyici)
+    gunluk.setLevel(logging.ERROR)
+    kayitlar = []
+    hata.kayit_yazicisini_ayarla(kayitlar.append)
+    try:
+        for e in (UnexpectedResponse(401, "x", b"GIZLI-ANAHTAR-abc123", None),
+                  ResponseHandlingException("GIZLI-ANAHTAR-abc123")):
+            d = QdrantDeposu(AD, istemci=_Bozuk(e))
+            hata_bekle(lambda: d.ara(birim(1), "clip", 1, Filtre()), hata.DepoHatasi)
+        hata.kayit_yazicisini_ayarla(lambda k: (_ for _ in ()).throw(RuntimeError("GIZLI-ANAHTAR-abc123")))
+        d = QdrantDeposu(AD, istemci=_Bozuk(UnexpectedResponse(401, "x", b"GIZLI-ANAHTAR-abc123", None)))
+        hata_bekle(lambda: d.ara(birim(1), "clip", 1, Filtre()), hata.DepoHatasi)
+    finally:
+        hata.kayit_yazicisini_ayarla(None)
+        gunluk.removeHandler(isleyici)
+    assert tampon.getvalue().strip() != ""                       # gunluk yazildi
+    assert "GIZLI" not in tampon.getvalue()                      # ham ayrinti yok
+    assert all("GIZLI" not in k["mesaj"] for k in kayitlar)      # HataKaydi'na da yok
+    assert "HTTP 401" in kayitlar[0]["mesaj"]
+    import traceback
+    try:
+        QdrantDeposu(AD, istemci=_Bozuk(UnexpectedResponse(401, "x", b"GIZLI-ANAHTAR-abc123", None))
+                     ).ara(birim(1), "clip", 1, Filtre())
+    except hata.DepoHatasi as e:
+        assert "GIZLI" not in "".join(traceback.format_exception(e))   # yakalanmayan hatada da yok
+    print("8. hata gunlugu ve HataKaydi: ham yanit/ayrinti yazilmiyor")
+
+
+def test_okuma_anahtari():
+    import os
+    from veritabani.qdrant import depo as modul
+    yakalanan = {}
+
+    class Sahte:
+        def __init__(self, **k):
+            yakalanan.update(k)
+
+    eski_istemci, eski_env = modul.QdrantClient, dict(os.environ)
+    modul.QdrantClient = Sahte
+    try:
+        os.environ["QDRANT_ANAHTAR"] = "yazma"
+        os.environ["QDRANT_OKUMA_ANAHTARI"] = "okuma"
+        QdrantDeposu()
+        assert yakalanan["api_key"] == "yazma"                    # varsayilan degismedi
+        QdrantDeposu(salt_okuma=True)
+        assert yakalanan["api_key"] == "okuma"
+        del os.environ["QDRANT_OKUMA_ANAHTARI"]
+        hata_bekle(lambda: QdrantDeposu(salt_okuma=True), ValueError)   # sessizce yazmaya dusmez
+    finally:
+        modul.QdrantClient = eski_istemci
+        os.environ.clear()
+        os.environ.update(eski_env)
+    print("9. salt_okuma: okuma anahtari kullanilir, tanimli degilse hata")
+
+
 def main():
     for t in (test_yukleme_ve_sayim, test_ara, test_filtreler, test_gruplu_ara,
-              test_guncelle_sil_esitleme, test_olasi_kopyalar, test_hata_esleme):
+              test_guncelle_sil_esitleme, test_olasi_kopyalar, test_hata_esleme,
+              test_hata_gunlugunde_ham_ayrinti_yok, test_okuma_anahtari):
         t()
     print("TUM TESTLER GECTI")
 

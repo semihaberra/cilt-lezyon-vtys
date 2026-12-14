@@ -55,10 +55,19 @@ def _vektorler(vektorler: dict) -> dict:
 
 
 class QdrantDeposu(VakaDeposu):
-    def __init__(self, koleksiyon="vakalar", istemci=None):
+    def __init__(self, koleksiyon="vakalar", istemci=None, *, salt_okuma=False):
+        # salt_okuma=True: QDRANT_OKUMA_ANAHTARI ile baglanir (NFR-35/DBR-116); arama
+        # ekranlari bunu kullanir. Varsayilan yazma anahtari: yukleme/guncelleme betikleri
+        # icin. Anahtar tanimli degilse yazma anahtarina SESSIZCE dusulmez.
+        anahtar = os.getenv("QDRANT_ANAHTAR")
+        if salt_okuma and istemci is None:
+            anahtar = os.getenv("QDRANT_OKUMA_ANAHTARI")
+            if not anahtar:
+                raise ValueError("salt_okuma=True icin QDRANT_OKUMA_ANAHTARI tanimli olmali (.env)")
+        self.salt_okuma = salt_okuma
         self.c = istemci or QdrantClient(
             url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
-            api_key=os.getenv("QDRANT_ANAHTAR"),
+            api_key=anahtar,
             limits=httpx.Limits(max_connections=10, max_keepalive_connections=10))
         self.koleksiyon = koleksiyon
         self.kopyalari_dahil = False   # DBR-45: kopya goruntuler aramada kullanilmaz

@@ -1,4 +1,5 @@
-# PyTorch'u bu dosyadan ÖNCE ayrı kurun (bkz. kurulum adımları).
+# PyTorch'u bu dosyadan ÖNCE ayrı kurun (CPU sürümü):
+# pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
 
 # Veritabanı bağlantıları
 psycopg[binary]
@@ -6,8 +7,9 @@ pgvector
 qdrant-client
 
 # Vektör üretimi (CLIP ve BiomedCLIP)
-open_clip_torch
-transformers
+# Sürümler sabit: vektörler bu sürümlerle üretildi (FR-02)
+open_clip_torch==4.2.2
+transformers==5.24.1
 huggingface_hub
 pillow
 
@@ -20,9 +22,11 @@ tqdm
 
 # Arayüz ve yardımcılar
 streamlit
+Authlib
 bcrypt
 openpyxl
 python-dotenv
+
 
 # Görüntü işleme ve test
 opencv-python

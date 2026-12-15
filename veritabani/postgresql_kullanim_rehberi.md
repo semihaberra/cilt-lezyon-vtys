@@ -227,9 +227,7 @@ Dallar birlestirildiginde kaynak yolu guncellenmelidir.
 
 ## 12. Bilinen eksikler
 
-- 014-016 kalici sema uygulamasi
 - ER diyagraminin guncellenmesi
-- Yeni kimlik giris rolunun gercek baglanti testi
 - FR-69 yapilandirma varsayilani ve arayuz entegrasyonu
 - Ortak PostgreSQL-Qdrant kiyaslamasi
 - Yedekleme ve geri yukleme entegrasyonu
@@ -412,3 +410,25 @@ Ek test komutlari:
     python -m testler.rrf_gecmis_test
 
 Hesap testleri bcrypt kutuphanesini gerektirir.
+
+
+## Kalici sema ve kimlik baglantisi
+
+011, 012, 014, 015 ve 016 betikleri 16 Aralik 2026
+tarihinde asil PostgreSQL veritabanina uygulanmistir.
+
+012 icin Semiha'nin 4b8b91a surumu kullanilmistir.
+Nihai birlestirmede guncel 012 surumu kontrol edilmelidir.
+
+Kimlik baglantisi POSTGRES_KIMLIK_DSN degiskeni ile
+uygulama_kimlik_giris hesabindan kurulur.
+
+davet_kabul fonksiyonu bu hesap uzerinden cagrilir.
+Uygulama rolu davet_kabul fonksiyonunu cagiramaz.
+
+Kimlik rolu dogrudan kullanici tablosunu okuyamaz,
+eposta gonderici fonksiyonlarini kullanamaz ve
+sistem ayarlarini degistiremez.
+
+Giris hesaplarinin sifreleri yerel ortamda belirlenir.
+Sifreler GitHub'a eklenmez.

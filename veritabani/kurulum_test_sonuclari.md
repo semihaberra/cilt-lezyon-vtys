@@ -243,3 +243,52 @@ Ortak kabul testi ayrica yapilacaktir.
 Bu testler asil PostgreSQL veritabani semasini degistirmemistir.
 Yeni kimlik rolunun sifreli gercek baglanti testi ve
 guncellenen Python testlerinin islevsel regresyonu beklemektedir.
+
+
+## Kalici kurulum ve regresyon - 16 Aralik 2026
+
+| Test | Sonuc |
+|---|---|
+| Kullanici hesap fonksiyonlari | 20/20 |
+| RRF sorgu gecmisi | 12/12 |
+| Sistem ayarlari | 14/14 |
+| Python regresyon toplami | 46/46 |
+| SQL davranis testleri | 105/105 |
+| Gercek kimlik baglantisi | 7/7 |
+| Toplam davranis ve baglanti kontrolu | 158/158 |
+
+Python testlerinde gecici sema ve kayitlar rollback
+ile geri alinmistir.
+
+Kalici guncelleme oncesinde 215191173 baytlik PostgreSQL
+yedegi alinmistir. Arsiv okunabilirlik kontrolu basarilidir.
+Bu yeni yedek icin tam geri yukleme testi yapilmamistir.
+
+011, 012, 014, 015 ve 016 tek transaction icinde
+asil veritabanina basarili uygulanmistir.
+
+012 kaynagi: 4b8b91a.
+Nehir SQL duzenlemeleri: 58a6492.
+
+| Veri | Once | Sonra |
+|---|---:|---:|
+| Goruntu | 43141 | 43141 |
+| Kopya | 436 | 436 |
+| Vektor | 86282 | 86282 |
+
+Varsayilan vektor veritabani pgvector olarak dogrulanmistir.
+
+Dort LOGIN rolunde superuser ve BYPASSRLS yetkisi yoktur.
+
+Gercek uygulama_kimlik_giris baglantisinda:
+
+- Dogru kullanici rolu dogrulandi.
+- Giris fonksiyonu yetkisi dogrulandi.
+- Davet kabul yetkisi dogrulandi.
+- Dogrudan kullanici okuma yetkisi bulunmuyor.
+- E-posta gonderici yetkisi bulunmuyor.
+- Sistem ayari degistirme yetkisi bulunmuyor.
+- Olmayan kullanici sorgusu bos sonuc donduruyor.
+
+Ortak Streamlit kabul testi ve guncel ekip dallarinin
+nihai birlestirilmesi beklemektedir.

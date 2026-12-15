@@ -1,7 +1,8 @@
-﻿import os
+import os
 import psycopg
 
 from pathlib import Path
+from testler.sql_test_yardimci import sql_test_govdesi
 from uuid import uuid4
 
 from testler.kullanici_hesap_test import reddedilmeli
@@ -44,8 +45,10 @@ def main():
             ):
 
                 con.execute(
-                    (klasor / ad).read_text(
-                        encoding="utf-8-sig"
+                    sql_test_govdesi(
+                        (klasor / ad).read_text(
+                            encoding="utf-8-sig"
+                        )
                     )
                 )
 

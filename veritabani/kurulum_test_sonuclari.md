@@ -178,7 +178,68 @@ Paylasim islemlerinde 37, yonetici hesap islemlerinde
 RRF betiginin guncel numarasi 014'tur.
 
 014-016 asil veritabanina henuz kalici uygulanmamistir.
-012 dahil nihai kurulum ve gercek uygulama testi beklemektedir.
+012 dahil nihai kurulum testi tamamlanmistir. Gercek uygulamanin ortak kabul testi beklemektedir.
 
 Onceki bolumlerdeki gercek veri sayilari ve yetim kayit
 kontrolleri daha onceki veritabani testlerine aittir.
+
+## Guncel birlesik kurulum ve regresyon testi - 15 Aralik 2026
+
+Izole PostgreSQL 17 ve pgvector 0.8.7 ortaminda test edilmistir.
+
+Kurulum kaynaklari:
+
+- 001-009: origin/main, 7f64049
+- 012: Semiha PR #20, 4b8b91a
+- 010, 011, 013-016: nehir/vaka-deposu guncel calisma dosyalari
+
+| Kontrol | Sonuc |
+|---|---|
+| SQL kurulumu | 16/16 |
+| Tablo sayisi | 17 |
+| Dogrulanmis yabanci anahtar | 20/20 |
+| 007 kullanici yonetimi | 36/36 |
+| 008 paylasim denetimi | 19/19 |
+| 008 paylasim okuma | 18/18 |
+| 009 e-posta | 6/6 |
+| 012 davet ve gonderici | 12/12 |
+| 015 KVKK erisim kontrolu | 14/14 |
+| Toplam SQL davranis testi | 105/105 |
+
+011 ile vtys_hata_giris LOGIN rolu otomatik kuruluma eklenmistir.
+INSERT ve sequence USAGE yetkileri dogrulanmistir.
+SELECT, UPDATE ve DELETE yetkilerinin bulunmadigi test edilmistir.
+
+014, 015 ve 016 betikleri BEGIN/COMMIT ile atomik hale getirilmistir.
+Python testlerinin rollback davranisini korumak icin
+sql_test_yardimci.py eklenmistir.
+
+015 ile davet_kabul fonksiyonunun EXECUTE yetkisi
+uygulama_kimlik_giris rolune tasinmistir.
+Uygulama ve e-posta gonderici rollerinin erisimi engellenmistir.
+
+012 daha sonra kurulursa davet yetkileri yeniden uyumlandirilmalidir.
+
+KVKK onayi olmayan hastanin dogrudan tablo erisimi,
+paylasim listelemesi ve goruntuleme kaydi engellenmistir.
+Onay sonrasi kendi aktif paylasimina erisim dogrulanmistir.
+Hekimlerin paylasim islemleri korunmustur.
+
+008 testlerinin hasta kayitlari KVKK kosuluna,
+012 testlerinin davet kabul cagrilari yeni kimlik rolune
+test sirasinda gecici olarak uyarlanmistir.
+Kalici 012 test duzenlemesi Semiha ile koordine edilecektir.
+
+Gecici kayitlar rollback ile geri alinmis,
+izole Docker konteyneri ve test birimleri temizlenmistir.
+
+Gercek CLIP testi Semiha tarafindan basarili tamamlanmistir.
+Kontrollu testler 20/20 gecmistir.
+
+Dilara, 43141 goruntulu veriyle gercek arayuz entegrasyonunu
+kendi ortaminda tamamladigini bildirmistir.
+Ortak kabul testi ayrica yapilacaktir.
+
+Bu testler asil PostgreSQL veritabani semasini degistirmemistir.
+Yeni kimlik rolunun sifreli gercek baglanti testi ve
+guncellenen Python testlerinin islevsel regresyonu beklemektedir.

@@ -41,7 +41,7 @@ gerceklestirilmistir.
 | 010 | 010_vektor_indeksleri.sql | nehir/vaka-deposu |
 | 011 | 011_hata_kayit_yetkileri.sql | nehir/vaka-deposu |
 
-| 012 | E-posta yetkileri ve davet kabulu | Semiha (bekleniyor) |
+| 012 | E-posta yetkileri ve davet kabulu | Semiha (PR #20, entegrasyon testi basarili) |
 | 013 | 013_indeks_testi_bellek.sql | nehir/vaka-deposu |
 | 014 | 014_rrf_sorgu_kayitlari.sql | nehir/vaka-deposu |
 | 015 | 015_kullanici_hesap_fonksiyonlari.sql | nehir/vaka-deposu |
@@ -71,6 +71,7 @@ Bagimsiz hata kayit baglantisi.
 
 Uygulama baglantisi uygulama_giris hesabi ile kurulur.
 Hata kaydi vtys_hata_giris hesabi ile yazilir.
+Bu LOGIN rolu 011 ile otomatik olusturulur ve vtys_hata_yazici rolunun sinirli yetkilerini alir.
 
 Giris hesaplarinin sifreleri her ortamda guvenli
 bicimde ayarlanmalidir.
@@ -181,7 +182,7 @@ Ortak RRF kayit ve gecmis destegi PostgreSQL ve
 Qdrant entegrasyon testlerinde dogrulanmistir.
 
 Metin aramasi veritabani entegrasyonu test edilmistir.
-Gercek CLIP kodlayicisiyla son entegrasyon beklemektedir.
+Gercek CLIP kodlayicisi entegrasyonu Semiha tarafindan test edildi. Kontrollu 20/20 test ve gercek CLIP testi basarili.
 
 ## 9. Raporlama
 
@@ -227,11 +228,9 @@ Dallar birlestirildiginde kaynak yolu guncellenmelidir.
 ## 12. Bilinen eksikler
 
 - 014-016 kalici sema uygulamasi
-- 012 ile nihai kurulum testi
 - ER diyagraminin guncellenmesi
 - Yeni kimlik giris rolunun gercek baglanti testi
 - FR-69 yapilandirma varsayilani ve arayuz entegrasyonu
-- Gercek CLIP metin kodlayicisi entegrasyonu
 - Ortak PostgreSQL-Qdrant kiyaslamasi
 - Yedekleme ve geri yukleme entegrasyonu
 - Streamlit uctan uca uygulama testleri
@@ -346,6 +345,7 @@ SQL fonksiyonu mevcut ozetin degismedigini kontrol eder.
 Yeni ozet uygulamada bcrypt ile uretilir.
 
 KVKK ve silme talebi hasta rolune ozeldir.
+KVKK onayi olmayan hastanin paylasim erisimi 015 ile eklenen kisitlayici RLS politikasi tarafindan engellenir.
 Tekrarlanan onay ve talep FALSE dondurur.
 Silme talebi denetim kaydinda bekliyor olarak tutulur.
 Hesap otomatik silinmez.

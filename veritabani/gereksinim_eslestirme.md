@@ -87,7 +87,7 @@ uretilmemistir.
 - performans_on_deneyleri.md
 - sorgu_plani_incelemeleri.md
 
-Birlesik kurulum: 15 SQL betigi, 17 tablo; 012 bekleniyor.
+Birlesik kurulum: 16 SQL betigi, 17 tablo; 105/105 SQL davranis testi basarili.
 Veri butunlugu: 20 yabanci anahtar, 0 yetim kayit.
 Vektorler: 86282 kayit, tumu 512 boyutlu.
 Hata yonetimi: onceki 53 kontrol ve guncel Qdrant entegrasyon testleri basarili.
@@ -102,7 +102,7 @@ Sevval:
 
 Semiha:
 - Ust veri ve vektor dosyalari
-- Gercek CLIP metin kodlayicisi
+- Gercek CLIP metin kodlayicisi (Semiha tarafindan test edildi)
 - Yedekleme ve geri yukleme
 
 Dilara:
@@ -187,7 +187,7 @@ Bu dosyalar GitHub deposuna eklenmemistir.
 | FR-17 | 015_kullanici_hesap_fonksiyonlari.sql | Sifre degistirme test edildi |
 | FR-67 | 007, 008, 015, 016 SQL | Denetim kayitlari test edildi |
 | FR-68 | 015_kullanici_hesap_fonksiyonlari.sql | Silme talebi test edildi |
-| NFR-30 | 015_kullanici_hesap_fonksiyonlari.sql | KVKK onay kaydi test edildi |
+| NFR-30 | 015_kullanici_hesap_fonksiyonlari.sql | KVKK onay kaydi ve RLS erisim kontrolu test edildi (14/14) |
 | FR-69 | 016_sistem_ayarlari.sql | Sistem ayari test edildi |
 | NFR-32 | depo.py, pgvector_depo.py | Ortak arayuz hazir |
 | DBR-96 | rrf_arama.py, rrf_kayit.py | Ortak RRF kaydi ve gecmis testleri basarili |
@@ -215,5 +215,6 @@ arayuz entegrasyonu ekipce tamamlanacaktir.
 FR-64: Semiha sorumlulugunda.
 FR-72: Sevval ve Dilara ile ortak entegrasyon.
 
-Gercek CLIP, Google OAuth, e-posta, yedekleme ve
-Streamlit uctan uca kabul testleri ayri degerlendirilir.
+Gercek CLIP testi Semiha tarafindan tamamlandi.
+Google OAuth, e-posta, yedekleme ve Streamlit icin
+ekip entegrasyonu ve ortak kabul sonuclari ayri degerlendirilir.

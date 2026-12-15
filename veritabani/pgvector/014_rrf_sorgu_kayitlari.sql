@@ -1,4 +1,6 @@
-﻿ALTER TABLE public.sorgu
+BEGIN;
+
+ALTER TABLE public.sorgu
 ADD COLUMN sorgu_vektoru_biomedclip vector(512);
 
 ALTER TABLE public.sorgu_sonucu
@@ -73,3 +75,5 @@ CHECK (
         )
     )
 );
+
+COMMIT;

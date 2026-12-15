@@ -29,10 +29,10 @@ def google_ile_giris(google_kullanici):
         raise GirisHatasi("Hesabınız pasif durumda. Lütfen yöneticiyle iletişime geçin.")
     return {"id": k["id"], "ad": k["ad"], "rol": k["rol"], "eposta": eposta}
 
-def rol_gerekli(rol):
+def rol_gerekli(*roller):
     # Her sayfanin basinda cagrilir: yanlis roldeki kullaniciyi durdurur.
     k = st.session_state.get("kullanici")
-    if k is None or k["rol"] != rol:
+    if k is None or k["rol"] not in roller:
         st.error("Bu sayfayı görüntüleme yetkiniz yok.")
         st.stop()
     return k

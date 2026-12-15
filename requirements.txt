@@ -22,6 +22,7 @@ tqdm
 
 # Arayüz ve yardımcılar
 streamlit
+plotly
 Authlib
 bcrypt
 openpyxl

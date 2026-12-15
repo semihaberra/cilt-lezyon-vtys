@@ -34,10 +34,12 @@ else:
                 st.rerun()
 
     if kullanici["rol"] == "hekim":              # FR-18
-        sayfalar = [st.Page("sayfalar/arama.py", title="Benzer vaka ara")]
+        sayfalar = [st.Page("sayfalar/arama.py", title="Benzer vaka ara"),
+                    st.Page("sayfalar/raporlar.py", title="Raporlar")]      # FR-09
     elif kullanici["rol"] == "hasta":
         sayfalar = [st.Page("sayfalar/hasta_ozet.py", title="Paylaşılan sonuçlar")]
     else:
-        sayfalar = [st.Page("sayfalar/yonetici.py", title="Yönetim")]
+        sayfalar = [st.Page("sayfalar/yonetici.py", title="Yönetim"),
+                    st.Page("sayfalar/raporlar.py", title="Raporlar")]
 
 st.navigation(sayfalar).run()

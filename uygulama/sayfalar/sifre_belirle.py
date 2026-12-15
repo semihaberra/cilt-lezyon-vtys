@@ -1,12 +1,10 @@
 """Davetli hastanin sifre belirleme sayfasi (FR-58) ve KVKK acik rizasi (NFR-30).
 E-postadaki baglanti (<uygulama adresi>/?davet=<anahtar>) ile acilir; giris gerektirmez."""
-import bcrypt
 import streamlit as st
 
 from kvkk_metni import ACIK_RIZA, AYDINLATMA_METNI
 from sahte_davet import DavetHatasi, davet_kabul
-
-EN_AZ_SIFRE = 8
+from sifre_kontrol import EN_AZ_SIFRE, SifreHatasi, sifre_kural_hatasi, sifre_ozetle
 
 st.title("DermaSearch · Şifrenizi belirleyin")
 
@@ -27,7 +25,7 @@ st.markdown("Hekiminiz bir sonucu sizinle paylaştı. Sonucu görebilmek için h
             "belirleyin. Bu bağlantı 72 saat geçerlidir ve yalnızca bir kez kullanılabilir.")
 
 with st.form("sifre_belirle"):
-    sifre = st.text_input("Şifre", type="password", help=f"En az {EN_AZ_SIFRE} karakter.")
+    sifre = st.text_input("Şifre", type="password", help=f"En az {EN_AZ_SIFRE} karakter, en fazla 72 bayt.")
     sifre2 = st.text_input("Şifre (tekrar)", type="password")
     with st.expander("KVKK aydınlatma metni", expanded=True):
         st.markdown(AYDINLATMA_METNI)
@@ -35,18 +33,17 @@ with st.form("sifre_belirle"):
     gonder = st.form_submit_button("Hesabımı oluştur", type="primary")
 
 if gonder:
-    if len(sifre) < EN_AZ_SIFRE:
-        st.error(f"Şifre en az {EN_AZ_SIFRE} karakter olmalı.")
+    if hata := sifre_kural_hatasi(sifre):
+        st.error(hata)
     elif sifre != sifre2:
         st.error("Şifreler aynı değil.")
     elif not riza:
         st.error("Devam etmek için aydınlatma metnini okuyup açık rıza kutusunu işaretlemelisiniz.")
     else:
-        ozet = bcrypt.hashpw(sifre.encode(), bcrypt.gensalt()).decode()
         # davet_kabul yalnizca form gonderilince cagrilir; sayfa acilinca degil
         try:
-            kullanici_id = davet_kabul(anahtar, ozet, riza)
-        except DavetHatasi as e:
+            kullanici_id = davet_kabul(anahtar, sifre_ozetle(sifre), riza)
+        except (SifreHatasi, DavetHatasi) as e:
             st.error(str(e))
         else:
             if kullanici_id is None:

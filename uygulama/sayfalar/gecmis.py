@@ -5,6 +5,7 @@ import streamlit as st
 
 from kimlik import rol_gerekli
 from sahte_depo import SahteDepo, VERI
+from veri_seti import resim_yolu
 from sahte_sorgu import gecmis_sorgular, sorgu_detayi, sorgu_kaydet, yeniden_ara
 from bilesenler import (MODEL_ADLARI, SIRALAMALAR, filtre_ozeti, sirala, kotu_huylu_ozeti,
                         sonuc_karti, ilgi_kutusu, ilgi_hatasi_goster, geri_bildirim_formu,
@@ -87,15 +88,20 @@ else:
     kotu_huylu_ozeti(sonuclar)
     secim = st.selectbox("Sırala", SIRALAMALAR, key="gecmis_siralama")
     kaynak_goruntu = detay["sorgu"]["kaynak_goruntu_id"]
-    if kaynak_goruntu:
-        st.caption(f"Sorgu görüntüsü veri setinden seçildi: {kaynak_goruntu}")
+    sorgu_resmi = resim_yolu(kaynak_goruntu) if kaynak_goruntu else None
+    if sorgu_resmi:
+        st.caption(f"Sorgu görüntüsü veri setinden seçildi: {kaynak_goruntu}. "
+                   "'Büyüt' ile sonuçla yan yana karşılaştırabilirsiniz.")
+    elif kaynak_goruntu:
+        st.caption(f"Sorgu görüntüsü veri setinden seçildi: {kaynak_goruntu} "
+                   "(dosyası bu bilgisayarda bulunamadı).")
     else:
         st.caption("Yüklenen sorgu görüntüsü saklanmadığı için burada yalnızca sonucun büyük görünümü açılır.")
     sutunlar = st.columns(5)
     for i, s in enumerate(sirala(sonuclar, secim)):
         with sutunlar[i % 5]:
             with st.container(border=True):
-                sonuc_karti(s, str(VERI / s["dosya_yolu"]), anahtar=f"gecmis_{sorgu_id}")
+                sonuc_karti(s, str(VERI / s["dosya_yolu"]), sorgu_resmi, anahtar=f"gecmis_{sorgu_id}")
                 ilgi_kutusu(sorgu_id, hekim["id"], s["goruntu_id"], s["ilgili_mi"])
     disa_aktar(sonuc_tablosu(sonuclar), f"arama_sonuclari_{sorgu_id}")   # FR-36
 

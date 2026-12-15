@@ -3,9 +3,11 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 import json
+from dataclasses import asdict
 from kimlik import rol_gerekli
 from sahte_depo import SahteDepo, Filtre, VERI
 from sahte_sorgu import sorgu_kaydet, sorgu_detayi
+from veri_seti import asil_goruntu, veri_seti_kaydi
 from sahte_ayar import AyarHatasi, vektor_veritabani_oku
 from sahte_oturum import uygulama_baglantisi
 from bilesenler import (SIRALAMALAR, sirala, kotu_huylu_ozeti, sonuc_karti, ilgi_kutusu,
@@ -21,21 +23,6 @@ def depo_getir():
 
 depo = depo_getir()
 
-
-@st.cache_data
-def ust_veri_kimlikleri():
-    """FR-28 icin: goruntu kimligiyle secilebilecek veri seti kayitlari."""
-    return pd.read_parquet(VERI / "ust_veri.parquet",
-                           columns=["goruntu_id", "lezyon_id", "hasta_id", "dosya_yolu",
-                                    "dosya_var", "kopya_mi"]).set_index("goruntu_id")
-
-
-def veri_seti_kaydi(goruntu_id):
-    tablo = ust_veri_kimlikleri()
-    for aday in (goruntu_id, goruntu_id.upper()):
-        if aday in tablo.index:
-            return aday, tablo.loc[aday]
-    return None, None
 
 @st.cache_data
 def anlamli_alt_sinir(model):
@@ -109,6 +96,10 @@ elif kaynak == "Veri setinden seç" and secilen:
     if kayit is None:
         st.error(f"Veri setinde \"{secilen}\" kimlikli bir görüntü bulunamadı. Kimliği kontrol edin.")
         st.stop()
+    # Kopya secildiyse arama asil goruntuyle yapilir; yoksa asil goruntu 1,00 benzerlikle
+    # ilk sonuc olarak gelir (kopyalarin isaretlenme amaci bunu onlemek)
+    secilen_kimlik, secilen_kayit = kimlik, kayit
+    kimlik, kayit, gecilen = asil_goruntu(kimlik, kayit)
     if not bool(kayit["dosya_var"]) or not (VERI / kayit["dosya_yolu"]).is_file():
         st.error("Bu görüntünün dosyası bu bilgisayarda bulunamadı.")
         st.stop()
@@ -119,9 +110,12 @@ elif kaynak == "Veri setinden seç" and secilen:
     haric_lezyon = kayit["lezyon_id"]
     haric_hasta = kayit["hasta_id"] if pd.notna(kayit["hasta_id"]) else None
     st.caption("Aynı lezyonun ve aynı hastanın diğer görüntüleri sonuçlara dahil edilmez.")
-    if bool(kayit["kopya_mi"]):
-        st.info("Bu görüntü veri setinde kopya olarak işaretli; aramada asıl görüntüsüyle aynı "
-                "sonuçları verir.")
+    if gecilen:
+        st.info(f"{secilen_kimlik} görüntüsü veri setinde {kimlik} görüntüsünün kopyası olarak "
+                f"işaretli; arama asıl görüntüyle ({kimlik}) yapıldı.")
+    elif bool(secilen_kayit["kopya_mi"]):
+        st.warning("Bu görüntü veri setinde kopya olarak işaretli ama asıl görüntüsü bulunamadı; "
+                   "asıl görüntü sonuçlarda çıkabilir.")
 
 if img is not None:
     st.image(img, caption=f"Sorgu görüntüsü{' · ' + kaynak_goruntu if kaynak_goruntu else ''}",
@@ -174,7 +168,7 @@ if sonuclar is not None:
         st.info("Filtrelere uyan sonuç bulunamadı. Filtreleri genişletmeyi deneyin.")
         st.stop()
 
-    df = pd.DataFrame([s.__dict__ for s in sonuclar])
+    df = pd.DataFrame([asdict(s) for s in sonuclar])
     dagilim = df.groupby(["teshis", "kotu_huylu"]).size().reset_index(name="sayı")
     dagilim["tür"] = [
         "bilinmiyor" if t == "bilinmiyor" else ("kötü huylu" if kh else "iyi huylu")
@@ -191,7 +185,7 @@ if sonuclar is not None:
     ilgi_hatasi_goster()
 
     # Kartlar: benzerlik sirasi 'sira' alaninda tutulur, hekim baska bir siraya gore dizebilir (FR-30)
-    kartlar = [{**s.__dict__, "sira": i} for i, s in enumerate(sonuclar, start=1)]
+    kartlar = [{**asdict(s), "sira": i} for i, s in enumerate(sonuclar, start=1)]
     kotu_huylu_ozeti(kartlar)
     secim = st.selectbox("Sırala", SIRALAMALAR, key="arama_siralama")
     sorgu_resmi = img

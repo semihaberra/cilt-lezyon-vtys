@@ -9,6 +9,10 @@ from sahte_oturum import uygulama_baglantisi
 from sahte_paylasim import PaylasimHatasi, hasta_paylasimlari, paylasim_goruntulendi
 
 rol_gerekli("hasta")
+# Menu zaten yalnizca onay sayfasini gosteriyor; bu ikinci kontrol sayfa baska yoldan acilirsa diye
+if st.session_state.get("kvkk_onayli") is not True:
+    st.error("Paylaşılan sonuçları görmek için önce KVKK aydınlatma metnini onaylamalısınız.")
+    st.stop()
 gunluk = logging.getLogger("dermasearch")
 hasta = st.session_state["kullanici"]
 

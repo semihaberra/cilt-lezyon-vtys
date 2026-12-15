@@ -1,19 +1,18 @@
 """Hesabim: sifre degistirme (FR-17, butun roller); hastalar icin KVKK metni ve
 hesap silme talebi (FR-68)."""
-import bcrypt
 import streamlit as st
 
 from kvkk_metni import AYDINLATMA_METNI
 from sahte_hesap import (HesapHatasi, hesap_silme_talebi_olustur, kendi_sifre_ozetini_oku,
                          sifre_degistir)
 from sahte_oturum import uygulama_baglantisi
+from sifre_kontrol import (EN_AZ_SIFRE, SifreHatasi, sifre_dogru_mu, sifre_kural_hatasi,
+                           sifre_ozetle)
 
 kullanici = st.session_state.get("kullanici")
 if kullanici is None:
     st.error("Bu sayfayı görüntüleme yetkiniz yok.")
     st.stop()
-
-EN_AZ_SIFRE = 8
 
 st.title("Hesabım")
 st.markdown(f"**{kullanici['ad']}** · {kullanici['eposta']}")
@@ -26,13 +25,13 @@ for anahtar in ("hesap_mesaji",):
 st.subheader("Şifre değiştir")
 with st.form("sifre_degistir", clear_on_submit=True):
     eski = st.text_input("Mevcut şifre", type="password")
-    yeni = st.text_input("Yeni şifre", type="password", help=f"En az {EN_AZ_SIFRE} karakter.")
+    yeni = st.text_input("Yeni şifre", type="password", help=f"En az {EN_AZ_SIFRE} karakter, en fazla 72 bayt.")
     yeni2 = st.text_input("Yeni şifre (tekrar)", type="password")
     degistir = st.form_submit_button("Şifreyi değiştir")
 
 if degistir:
-    if len(yeni) < EN_AZ_SIFRE:
-        st.error(f"Yeni şifre en az {EN_AZ_SIFRE} karakter olmalı.")
+    if hata := sifre_kural_hatasi(yeni):
+        st.error("Yeni " + hata[0].lower() + hata[1:])
     elif yeni != yeni2:
         st.error("Yeni şifreler aynı değil.")
     elif yeni == eski:
@@ -45,13 +44,13 @@ if degistir:
                 if eski_ozet is None:
                     st.error("Hesabınızın şifresi yok (yalnızca Google ile giriş yapıyorsunuz).")
                     st.stop()
-                if not bcrypt.checkpw(eski.encode(), eski_ozet.encode()):
+                if not sifre_dogru_mu(eski, eski_ozet):
                     st.error("Mevcut şifre hatalı.")
                     st.stop()
                 # 2) Yeni ozet uretilir; fonksiyon arada sifrenin degismedigini de kontrol eder
-                yeni_ozet = bcrypt.hashpw(yeni.encode(), bcrypt.gensalt()).decode()
+                yeni_ozet = sifre_ozetle(yeni)
                 sifre_degistir(baglanti, eski_ozet, yeni_ozet)
-        except HesapHatasi as e:
+        except (SifreHatasi, HesapHatasi) as e:
             st.error(str(e))
         else:
             st.session_state["hesap_mesaji"] = "Şifreniz değiştirildi."

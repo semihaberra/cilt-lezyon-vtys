@@ -57,18 +57,27 @@ SIRALAMALAR = ["Benzerlik", "Yaş (küçükten büyüğe)", "Yaş (büyükten k�
 _ALFABE = "abcçdefgğhıijklmnoöprsştuüvyz"
 
 
+_ONCE_GELENLER = {" ": -2, "/": -1}     # kelime arasi harflerden once: "akne" < "akne vulgaris" < "akneli"
+
+
 def _turkce_anahtar(metin):
     # Turkce harfleri dogru sirada dizmek icin (c, ç, d ... s, ş, t ...)
-    return [(_ALFABE.index(h) if h in _ALFABE else 100 + ord(h)) for h in metin.lower()]
+    return [_ONCE_GELENLER.get(h, _ALFABE.index(h) if h in _ALFABE else 100 + ord(h))
+            for h in metin.lower()]
+
+
+def yas_yok(yas):
+    # Yas None ya da parquet'ten gelen NaN olabilir
+    return yas is None or pd.isna(yas)
 
 
 def sirala(sonuclar, secim):
     """Sonuclar (sozluk listesi) varsayilan olarak benzerlik sirasindadir; 'sira' alani bu sirayi tutar.
     Yasi bilinmeyenler yas siralamasinda her zaman sona gelir."""
     if secim == "Yaş (küçükten büyüğe)":
-        return sorted(sonuclar, key=lambda s: (s["yas"] is None, s["yas"] or 0, s["sira"]))
+        return sorted(sonuclar, key=lambda s: (yas_yok(s["yas"]), 0 if yas_yok(s["yas"]) else s["yas"], s["sira"]))
     if secim == "Yaş (büyükten küçüğe)":
-        return sorted(sonuclar, key=lambda s: (s["yas"] is None, -(s["yas"] or 0), s["sira"]))
+        return sorted(sonuclar, key=lambda s: (yas_yok(s["yas"]), 0 if yas_yok(s["yas"]) else -s["yas"], s["sira"]))
     if secim == "Teşhis (A–Z)":
         return sorted(sonuclar, key=lambda s: (_turkce_anahtar(s["teshis"]), s["sira"]))
     if secim == "Önce kötü huylular":
@@ -85,7 +94,7 @@ def kotu_huylu_ozeti(sonuclar):
 
 
 def _yas_metni(yas):
-    return f"{int(yas)} yaş" if yas is not None else "yaş bilinmiyor"
+    return "yaş bilinmiyor" if yas_yok(yas) else f"{int(yas)} yaş"
 
 
 # --- Buyuk gorunum ve sorguyla yan yana karsilastirma (FR-32, FR-34) ---
@@ -152,7 +161,7 @@ def sonuc_tablosu(sonuclar):
         "sıra": s["sira"], "görüntü": s["goruntu_id"], "lezyon": s["lezyon_id"],
         "teşhis": s["teshis"], "kötü huylu": "evet" if s["kotu_huylu"] else "hayır",
         "benzerlik": round(float(s["benzerlik"]), 3),
-        "yaş": None if s["yas"] is None else int(s["yas"]),
+        "yaş": None if yas_yok(s["yas"]) else int(s["yas"]),
         "cinsiyet": s["cinsiyet"], "bölge": s["bolge"],
     } for s in sorted(sonuclar, key=lambda s: s["sira"])]).astype({"yaş": "Int64"})   # bos yas: 20,0 degil 20
 

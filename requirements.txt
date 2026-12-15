@@ -22,9 +22,11 @@ tqdm
 
 # Arayüz ve yardımcılar
 streamlit
+Authlib
 bcrypt
 openpyxl
 python-dotenv
+
 
 # Görüntü işleme ve test
 opencv-python

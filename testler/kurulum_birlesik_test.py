@@ -38,9 +38,9 @@ def metin(*args):
 
 
 kaynaklar = [
-    ("nehir/erd", range(1, 10)),
+    ("origin/main", range(1, 10)),
 
-    ("nehir/vaka-deposu", [10, 11, 13])
+    ("HEAD", [10, 11, 13, 14, 15, 16])
 ]
 
 betikler = []
@@ -90,9 +90,9 @@ for dal, numaralar in kaynaklar:
 
 betikler.sort(key=lambda x: x[0])
 
-assert len(betikler) == 12
+assert len(betikler) == 15
 
-print("BASARILI: 001-011 ve 013 SQL dosyalari bulundu")
+print("BASARILI: 001-011 ve 013-016 SQL dosyalari bulundu (012 bekleniyor)")
 
 for numara, dal, commit, dosya, icerik in betikler:
 
@@ -227,9 +227,9 @@ try:
 
     print("Tablo sayisi:", tablo_sayisi)
 
-    assert tablo_sayisi == 16
+    assert tablo_sayisi == 17
 
-    print("BASARILI: 16 tablo olusturuldu")
+    print("BASARILI: 17 tablo olusturuldu")
 
     print("\n--- KISITLAR ---")
 
@@ -334,6 +334,101 @@ try:
     """) == "YES"
 
     print("BASARILI: Eksik bellek olcumleri NULL kabul ediyor")
+
+
+    assert sorgu("""
+        SELECT COUNT(*)
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND (
+              (
+                  table_name = 'sorgu'
+                  AND column_name = 'sorgu_vektoru_biomedclip'
+              )
+              OR (
+                  table_name = 'sorgu_sonucu'
+                  AND column_name IN (
+                      'rrf_skoru',
+                      'clip_sirasi',
+                      'biomedclip_sirasi',
+                      'clip_benzerlik',
+                      'biomedclip_benzerlik'
+                  )
+              )
+          )
+    """) == "6"
+
+    print("BASARILI: RRF icin alti yeni sutun mevcut")
+
+    assert sorgu("""
+        SELECT COUNT(*)
+        FROM public.sistem_ayari
+        WHERE ayar_id = 1
+          AND vektor_veritabani = 'pgvector'
+    """) == "1"
+
+    assert sorgu("""
+        SELECT COUNT(*)
+        FROM public.sistem_ayari
+    """) == "1"
+
+    print("BASARILI: Sistem ayari varsayilan pgvector")
+
+    assert sorgu("""
+        SELECT COUNT(*)
+        FROM pg_proc p
+        JOIN pg_roles r ON r.oid = p.proowner
+        WHERE r.rolname = 'hesap_fonksiyon_sahibi'
+          AND p.pronamespace = 'public'::regnamespace
+          AND p.prosecdef
+    """) == "8"
+
+    print("BASARILI: Sekiz guvenli hesap fonksiyonu")
+
+    assert sorgu("""
+        SELECT COUNT(*)
+        FROM pg_proc p
+        JOIN pg_roles r ON r.oid = p.proowner
+        WHERE r.rolname = 'sistem_ayar_sahibi'
+          AND p.pronamespace = 'public'::regnamespace
+          AND p.prosecdef
+    """) == "2"
+
+    print("BASARILI: Iki guvenli sistem ayari fonksiyonu")
+
+    assert sorgu("""
+        SELECT has_function_privilege(
+            'uygulama_kimlik_giris',
+            'public.giris_bilgisi_oku(text)',
+            'EXECUTE'
+        )
+    """) == "t"
+
+    assert sorgu("""
+        SELECT has_function_privilege(
+            'uygulama',
+            'public.giris_bilgisi_oku(text)',
+            'EXECUTE'
+        )
+    """) == "f"
+
+    print("BASARILI: Giris rolu ve uygulama rolu ayrimi")
+
+    for rol in (
+        "uygulama",
+        "uygulama_giris",
+        "uygulama_kimlik_giris"
+    ):
+
+        assert sorgu(f"""
+            SELECT has_any_column_privilege(
+                '{rol}',
+                'public.kullanici',
+                'SELECT'
+            )
+        """) == "f"
+
+    print("BASARILI: Dogrudan kullanici okuma yetkisi yok")
 
     print("\nTUM BIRLESIK SQL KURULUM TESTLERI BASARILI")
 

@@ -1,0 +1,184 @@
+# Birlesik SQL Kurulumu ve Veri Butunlugu Testleri
+
+Hazirlayan: Nehir Mani
+Tarih: 11 Aralik 2026
+
+## Kurulum ortami
+
+- PostgreSQL 17
+- pgvector 0.8.7
+- Izole Docker test konteyneri
+- Bos veritabani
+- Veritabani adi: vtys
+
+## SQL kaynaklari
+
+| Betikler | Dal | Test edilen commit |
+|---|---|---|
+| 001-008 | nehir/erd | 1ea9b2f |
+| 009 | semiha/eposta-tetikleyici | 4523508 |
+| 010-011 | nehir/vaka-deposu | 37e70db |
+
+## Birlesik kurulum sonuclari
+
+- 11 SQL betigi basariyla calistirildi.
+- 16 tablo olusturuldu.
+- 16 birincil anahtar olusturuldu.
+- 20 yabanci anahtar olusturuldu.
+- 14 CHECK kisiti olusturuldu.
+- 4 UNIQUE kisiti olusturuldu.
+- 12 normal gorunum olusturuldu.
+- 1 somutlastirilmis gorunum olusturuldu.
+- RLS politikalari ve roller olusturuldu.
+- Paylasim e-posta tetikleyicisi kuruldu.
+- Gecici test konteyneri temizlendi.
+
+## Gercek veri butunlugu
+
+| Kontrol | Sonuc |
+|---|---:|
+| Kontrol edilen yabanci anahtar | 20 |
+| Yetim kayit | 0 |
+| Goruntu | 43141 |
+| CLIP vektoru | 43141 |
+| BiomedCLIP vektoru | 43141 |
+| Toplam vektor | 86282 |
+| Minimum vektor boyutu | 512 |
+| Maksimum vektor boyutu | 512 |
+
+Her iki modelin HNSW indeksi mevcuttur.
+
+HNSW parametreleri:
+- m = 16
+- ef_construction = 64
+- Uzaklik: kosinus
+
+## Sinirlamalar
+
+006_guvenlik.sql betigi vtys veritabani adini
+dogrudan kullanmaktadir. Birlesik kurulum testi
+ortak Docker yapilandirmasindaki vtys adi ile
+basariyla tamamlanmistir.
+
+O tarihte 012 numarali olan RRF taslak betigi bu teste dahil
+edilmemistir.
+
+SQL dosyalari ilgili Git dallarindan okunmustur.
+Ana dalda birlestirme henuz yapilmamistir.
+
+Bos sema kurulumunda model verileri bulunmadigi
+icin HNSW indeksleri gercek veritabani uzerinde
+ayrica kontrol edilmistir.
+
+Gercek veritabani kayitlari degistirilmemistir.
+
+## Ek kurulum ve paylasim testleri
+
+Tarih: 11 Aralik 2026
+
+| Betikler | Dal | Test edilen commit |
+|---|---|---|
+| 001-009 | nehir/erd | afab8c6 |
+| 010-011 | nehir/vaka-deposu | 37e70db |
+
+PR #13 ile Semiha'nin 009_eposta_tetikleyici.sql
+dosyasi nehir/erd dalina birlestirilmistir.
+
+Birlestirme sonrasi 001-011 temiz kurulum testi
+basariyla tamamlanmistir.
+
+### Paylasim listeleme fonksiyonlari sonrasi kurulum
+
+| Betikler | Dal | Test edilen commit |
+|---|---|---|
+| 001-009 | nehir/erd | 984adcf |
+| 010-011 | nehir/vaka-deposu | 37e70db |
+
+- 11 SQL betigi basariyla calistirilmistir.
+- 16 tablo, 20 yabanci anahtar ve 12 normal gorunum korunmustur.
+- 1 somutlastirilmis gorunum mevcuttur.
+- Paylasim tablosundaki RLS politika sayisi 6 olmustur.
+- paylasim_okuma_sahibi rolu olusturulmustur.
+- E-posta tetikleyicisi korunmustur.
+- pgvector surumu 0.8.7 olarak dogrulanmistir.
+
+### Paylasim islev ve guvenlik testleri
+
+18 testin tamami basarilidir.
+
+- Hekimler arasinda veri izolasyonu
+- Hastalar arasinda veri izolasyonu
+- Hekim adi ve hasta e-postasinin dogru okunmasi
+- Geri alinan paylasimin hastadan gizlenmesi
+- Pasif hesaplarin engellenmesi
+- Yetkisiz rol ve kimliklerin engellenmesi
+- Kullanici tablosuna dogrudan erisimin engellenmesi
+- Sifre ve davet token ozetlerinin korunmasi
+- E-posta tetikleyicisiyle uyumluluk
+- Paylasim olusturma denetim kayitlariyla uyumluluk
+
+Test dosyasi:
+nehir/erd:veritabani/testler/test_008_paylasim_okuma.sql
+
+Fonksiyonlar mevcut PostgreSQL veritabanina da uygulanmistir.
+
+Uygulama sonrasi veri sayilari:
+- Goruntu: 43141
+- Toplam vektor: 86282
+
+Testler izole konteynerlerde yapilmistir.
+Gecici konteynerler temizlenmistir.
+
+O tarihte 012 numarali olan RRF taslagi kurulum testine dahil edilmemistir.
+Gercek Streamlit entegrasyonu henuz tamamlanmamistir.
+O tarihte FR-67 goruntuleme ve geri alma denetim kayitlari beklemekteydi.
+
+## Guncel birlesik kurulum - 15 Aralik 2026
+
+| Betikler | Kaynak | Commit |
+|---|---|---|
+| 001-009 | origin/main | 7f64049 |
+| 010-011, 013-016 | nehir/vaka-deposu | 552faf8 |
+
+Test betigi commit: 11dde9b
+
+| Kontrol | Sonuc |
+|---|---:|
+| SQL dosyasi | 15 |
+| Tablo | 17 |
+| Birincil anahtar | 17 |
+| Yabanci anahtar | 20 |
+| CHECK kisiti | 18 |
+| UNIQUE kisiti | 4 |
+| Normal gorunum | 12 |
+| Somutlastirilmis gorunum | 1 |
+| Yeni RRF sutunu | 6 |
+| Guvenli hesap fonksiyonu | 8 |
+| Guvenli sistem ayari fonksiyonu | 2 |
+
+Ek kontroller:
+
+- Yabanci anahtar kisitlari dogrulanmistir.
+- IndeksTesti bellek alani NULL kabul eder.
+- Sistem ayarinin varsayilani pgvector'dur.
+- Giris ve uygulama rolleri ayrilmistir.
+- Kullanici tablosuna dogrudan okuma engellenmistir.
+- E-posta tetikleyicisi korunmustur.
+- pgvector surumu 0.8.7 olarak dogrulanmistir.
+- Gecici konteyner temizlenmistir.
+
+015 hesap fonksiyonlari: 20 islevsel kontrol basarili.
+016 sistem ayari: 14 kontrol basarili.
+Sorgu tutarliligi: 7 kontrol basarili.
+
+Paylasim islemlerinde 37, yonetici hesap islemlerinde
+36 onceki islev ve guvenlik testi basarilidir.
+
+012 numarali betik Semiha'ya ayrilmistir.
+RRF betiginin guncel numarasi 014'tur.
+
+014-016 asil veritabanina henuz kalici uygulanmamistir.
+012 dahil nihai kurulum ve gercek uygulama testi beklemektedir.
+
+Onceki bolumlerdeki gercek veri sayilari ve yetim kayit
+kontrolleri daha onceki veritabani testlerine aittir.

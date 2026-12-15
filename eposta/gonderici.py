@@ -1,504 +1,309 @@
 """
-E-posta göndericisi (FR-58, FR-63, NFR-28, NFR-31).
+E-posta göndericisi testleri (PR #21 incelemesi).
 
-Kuyruktaki "bekliyor" kayıtlarını 012'deki fonksiyonlarla alır, SMTP
-(Gmail) üzerinden gönderir ve sonucu kaydeder. Veritabanına
-eposta_gonderici rolüyle bağlanır; bu rolün yapabildiği her şey üç
-fonksiyondan ibarettir, tablolara doğrudan erişimi yoktur:
-    eposta_bekleyenleri_al, davet_anahtari_kaydet, eposta_sonucu_kaydet
+Gerçek veritabanıyla ve SAHTE SMTP ile çalışır: hiçbir e-posta gönderilmez.
+Her test kendi test kullanıcılarını (kimlik 9901–9999, adresler
+@ornek.invalid) ve kuyruk kayıtlarını oluşturur, sonunda siler.
+
+Gerekenler (.env):
+    POSTGRES_DSN            yönetici bağlantısı (hazırlık ve denetim)
+    POSTGRES_GONDERICI_DSN  eposta_gonderici rolü
+012 kurulu olmalı. Kuyrukta test dışı bekleyen kayıt varsa veritabanı
+testleri atlanır (o kayıtlara dokunulmasın diye).
 
 Çalıştırma (proje kök klasöründen):
-    python -m eposta.gonderici              # bir tur: bekleyenleri bir kez dener
-    python -m eposta.gonderici --surekli    # her 60 saniyede bir tur
-    python -m eposta.gonderici --kuru       # yalnızca listeler, hiçbir şey değiştirmez
-
-Ortam değişkenleri (.env):
-    POSTGRES_GONDERICI_DSN   eposta_gonderici rolüyle bağlantı
-    SMTP_KULLANICI           gönderen Gmail adresi
-    SMTP_SIFRE               Gmail uygulama şifresi
-    UYGULAMA_ADRESI          ör. http://localhost:8501
-    SMTP_SUNUCU, SMTP_PORT   isteğe bağlı (varsayılan smtp.gmail.com, 587)
-    POSTGRES_HATA_DSN        isteğe bağlı; hata_yonetimi.hata_kaydet kullanır
-
-Hata türleri:
-    Alıcıya özgü hata (adres reddedildi vb.): deneme sayısı artar; üçüncüde
-        kayıt "hata" olur ve hata kaydı yazılır.
-    Sistemsel hata (yanlış şifre, sunucuya ulaşılamaması): deneme sayısı
-        ARTMAZ, tur durur. Ayar düzeltilince kayıtlar kendiliğinden gider.
-
-Gizlilik:
-    Ham davet anahtarı yalnızca bellekte ve e-postada bulunur; veritabanına
-    SHA-256 özeti gider. Günlüklere ve hata kayıtlarına e-posta adresi ya da
-    anahtar yazılmaz, yalnızca eposta_id yazılır.
-
-Gönderim "en az bir kez"dir: SMTP kabul ettikten sonra sonuç yazılamazsa
-kayıt beklemede kalır ve sonraki turda yeniden gönderilir.
+    python -m pytest testler/eposta_gonderici_test.py -v
 """
 
-import argparse
+import dataclasses
 import hashlib
-import logging
 import os
-import secrets
+import re
 import smtplib
-import ssl
-import time
-from dataclasses import dataclass
-from email.message import EmailMessage
-from email.utils import formataddr, formatdate, make_msgid
 
 import psycopg
-from psycopg import errors
+import pytest
 from psycopg.rows import dict_row
 from dotenv import load_dotenv
 
-from eposta.sablonlar import bildirim_iletisi, davet_iletisi
-from veritabani.hata_yonetimi import hata_kaydet
+from eposta import gonderici as g
 
 
 load_dotenv()
 
-logger = logging.getLogger("eposta.gonderici")
-
-GONDEREN_ADI = "Cilt Lezyonu Karar Destek Sistemi"
-ISLEM_ADI = "eposta_gonderimi"
-
-# Bir turda en fazla bu kadar kayıt denenir; her kayıt bir turda en fazla
-# bir kez denenir (başarısız olan sonraki turda yeniden denenir).
-TUR_SINIRI = 50
-
-# Aynı anda yalnızca bir gönderici çalışsın (PostgreSQL danışma kilidi)
-GONDERICI_KILIT_ANAHTARI = 58_000_012
-
-DURUM_GONDERILDI = "gönderildi"
-DURUM_HATA = "hata"
+TEST_ILK, TEST_SON = 9901, 9999
+GECERLI_BCRYPT = "$2b$12$" + "a" * 53
 
 
 # ---------------------------------------------------------------------------
-# Ayarlar
+# Hazırlık
 # ---------------------------------------------------------------------------
 
-@dataclass(frozen=True)
-class Ayarlar:
-    dsn: str
-    smtp_kullanici: str
-    smtp_sifre: str
-    smtp_sunucu: str
-    smtp_port: int
-    uygulama_adresi: str
+class SahteSmtp:
+    """SmtpOturumu yerine geçer. hata verilirse her gönderimde onu yükseltir,
+    verilmezse iletiyi kaydeder."""
 
+    def __init__(self, hata=None):
+        self.hata = hata
+        self.gonderilenler = []
 
-def ayarlari_oku(smtp_gerekli: bool = True) -> Ayarlar:
-    eksikler = []
-
-    def oku(ad, varsayilan=None, zorunlu=True):
-        deger = os.getenv(ad, varsayilan)
-        if zorunlu and not deger:
-            eksikler.append(ad)
-        return (deger or "").strip()
-
-    dsn = oku("POSTGRES_GONDERICI_DSN")
-    kullanici = oku("SMTP_KULLANICI", zorunlu=smtp_gerekli)
-    # Gmail uygulama şifresi 4'erli gruplar hâlinde gösterilir; boşluklar atılır
-    sifre = oku("SMTP_SIFRE", zorunlu=smtp_gerekli).replace(" ", "")
-    sunucu = oku("SMTP_SUNUCU", "smtp.gmail.com")
-    port_metni = oku("SMTP_PORT", "587")
-    adres = oku("UYGULAMA_ADRESI", zorunlu=smtp_gerekli).rstrip("/")
-
-    if eksikler:
-        raise SystemExit(
-            "HATA: .env içinde eksik değişken(ler): " + ", ".join(eksikler)
-        )
-
-    if adres and not adres.startswith(("http://", "https://")):
-        raise SystemExit(
-            "HATA: UYGULAMA_ADRESI http:// veya https:// ile başlamalı."
-        )
-
-    try:
-        port = int(port_metni)
-    except ValueError:
-        raise SystemExit("HATA: SMTP_PORT bir sayı olmalı.") from None
-
-    return Ayarlar(dsn, kullanici, sifre, sunucu, port, adres)
-
-
-# ---------------------------------------------------------------------------
-# SMTP
-# ---------------------------------------------------------------------------
-
-class SistemselSmtpHatasi(Exception):
-    """Tek bir alıcıya değil, gönderimin tamamına engel olan hata
-    (yanlış şifre, sunucuya ulaşılamaması, bağlantı kopması).
-    Deneme sayısını artırmaz."""
-
-
-class SmtpOturumu:
-    """Bir tur boyunca tek SMTP bağlantısı; ilk iletide açılır."""
-
-    def __init__(self, ayarlar: Ayarlar):
-        self.ayarlar = ayarlar
-        self._smtp = None
-
-    def _ac(self):
-        try:
-            smtp = smtplib.SMTP(
-                self.ayarlar.smtp_sunucu,
-                self.ayarlar.smtp_port,
-                timeout=20
-            )
-            smtp.starttls(context=ssl.create_default_context())
-            smtp.login(self.ayarlar.smtp_kullanici, self.ayarlar.smtp_sifre)
-        except OSError as hata:
-            # smtplib.SMTPException de OSError'dan türer
-            raise SistemselSmtpHatasi(type(hata).__name__) from hata
-        self._smtp = smtp
-
-    def gonder(self, ileti: EmailMessage):
-        if self._smtp is None:
-            self._ac()
-
-        try:
-            reddedilenler = self._smtp.send_message(ileti)
-        except (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError):
-            # Alıcıya özgü: deneme olarak sayılır
-            raise
-        except OSError as hata:
-            # Bağlantı koptu, gönderen reddedildi vb.: sistemsel
-            self._smtp = None
-            raise SistemselSmtpHatasi(type(hata).__name__) from hata
-
-        if reddedilenler:
-            raise smtplib.SMTPRecipientsRefused(reddedilenler)
-
-    def kapat(self):
-        if self._smtp is not None:
-            try:
-                self._smtp.quit()
-            except OSError:
-                pass
-            self._smtp = None
+    def __call__(self, _ayarlar):
+        return self
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        self.kapat()
+        return False
+
+    def gonder(self, ileti):
+        if self.hata is not None:
+            raise self.hata
+        self.gonderilenler.append(ileti)
 
 
-def ileti_olustur(
-    ayarlar: Ayarlar,
-    alici_eposta: str,
-    konu: str,
-    govde: str
-) -> EmailMessage:
-    # Varsayılan politika başlıklarda satır sonuna izin vermez
-    # (başlık enjeksiyonuna karşı); geçersiz adres ValueError verir.
-    ileti = EmailMessage()
-    ileti["From"] = formataddr((GONDEREN_ADI, ayarlar.smtp_kullanici))
-    ileti["To"] = alici_eposta
-    ileti["Subject"] = konu
-    ileti["Date"] = formatdate(localtime=True)
-    ileti["Message-ID"] = make_msgid(
-        domain=ayarlar.smtp_kullanici.split("@")[-1]
+def _temizle(con):
+    aralik = (TEST_ILK, TEST_SON)
+    con.execute("DELETE FROM eposta_kuyrugu WHERE alici_kullanici_id BETWEEN %s AND %s", aralik)
+    con.execute("DELETE FROM denetim_kaydi WHERE kullanici_id BETWEEN %s AND %s", aralik)
+    con.execute("DELETE FROM kullanici WHERE kullanici_id BETWEEN %s AND %s", aralik)
+
+
+@pytest.fixture(scope="module")
+def yonetici():
+    dsn = os.getenv("POSTGRES_DSN")
+    if not dsn or not os.getenv("POSTGRES_GONDERICI_DSN"):
+        pytest.skip("POSTGRES_DSN ve POSTGRES_GONDERICI_DSN tanımlı olmalı")
+
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as con:
+        yok = con.execute(
+            "SELECT to_regprocedure('public.eposta_bekleyenleri_al(integer)') IS NULL AS yok"
+        ).fetchone()["yok"]
+        if yok:
+            pytest.skip("012 kurulu değil")
+        yield con
+
+
+@pytest.fixture
+def temiz(yonetici):
+    _temizle(yonetici)
+    baska = yonetici.execute(
+        "SELECT count(*) AS n FROM eposta_kuyrugu "
+        "WHERE durum = 'bekliyor' AND alici_kullanici_id NOT BETWEEN %s AND %s",
+        (TEST_ILK, TEST_SON)
+    ).fetchone()["n"]
+    if baska:
+        pytest.skip(f"Kuyrukta test dışı {baska} bekleyen kayıt var")
+    yield yonetici
+    _temizle(yonetici)
+
+
+@pytest.fixture
+def ayarlar():
+    return g.Ayarlar(
+        dsn=os.environ["POSTGRES_GONDERICI_DSN"],
+        smtp_kullanici="gonderen@ornek.invalid",
+        smtp_sifre="kullanilmaz",
+        smtp_sunucu="localhost",
+        smtp_port=25,
+        uygulama_adresi="http://localhost:8501",
     )
-    ileti.set_content(govde)
-    return ileti
+
+
+def hasta_ekle(con, kid, sifre_ozeti=None):
+    con.execute(
+        "INSERT INTO kullanici (kullanici_id, ad_soyad, eposta, sifre_ozeti, rol, aktif_mi, olusturma_zamani) "
+        "VALUES (%s, %s, %s, %s, 'hasta', TRUE, CURRENT_TIMESTAMP)",
+        (kid, f"Test Hasta {kid}", f"test.{kid}@ornek.invalid", sifre_ozeti)
+    )
+
+
+def kuyruga_ekle(con, kid, tur="davet"):
+    return con.execute(
+        "INSERT INTO eposta_kuyrugu (tur, durum, deneme_sayisi, zaman, alici_kullanici_id) "
+        "VALUES (%s, 'bekliyor', 0, CURRENT_TIMESTAMP, %s) RETURNING eposta_id",
+        (tur, kid)
+    ).fetchone()["eposta_id"]
+
+
+def kuyruk(con, eid):
+    return con.execute(
+        "SELECT durum, deneme_sayisi FROM eposta_kuyrugu WHERE eposta_id = %s",
+        (eid,)
+    ).fetchone()
+
+
+def ozet_oku(con, kid):
+    return con.execute(
+        "SELECT davet_token_ozeti FROM kullanici WHERE kullanici_id = %s",
+        (kid,)
+    ).fetchone()["davet_token_ozeti"]
+
+
+BEKLIYOR_0 = {"durum": "bekliyor", "deneme_sayisi": 0}
 
 
 # ---------------------------------------------------------------------------
-# Davet anahtarı
+# Veritabanı gerektirmeyen birim testleri
 # ---------------------------------------------------------------------------
 
-def davet_anahtari_uret() -> tuple[str, str]:
-    """(ham anahtar, SHA-256 özeti) döndürür.
-
-    Özet, 012'deki davet_kabul'ün hesapladığıyla aynı olmalı:
-    encode(sha256(convert_to(anahtar, 'UTF8')), 'hex')
-    """
-    anahtar = secrets.token_urlsafe(32)
-    ozet = hashlib.sha256(anahtar.encode("utf-8")).hexdigest()
-    return anahtar, ozet
+@pytest.mark.parametrize("adres", [
+    "http://localhost:8501",
+    "http://127.0.0.1:8501/",
+    "https://lezyon.ornek.edu.tr",
+])
+def test_gecerli_uygulama_adresleri(adres):
+    g.uygulama_adresini_denetle(adres)
 
 
-def adresi_maskele(eposta: str) -> str:
-    ad, _, alan = (eposta or "").partition("@")
-    return f"{ad[:1]}***@{alan}" if alan else "***"
+@pytest.mark.parametrize("adres", [
+    "http://lezyon.ornek.edu.tr",
+    "ftp://localhost",
+    "localhost:8501",
+    "https://",
+])
+def test_gecersiz_uygulama_adresleri(adres):
+    with pytest.raises(ValueError):
+        g.uygulama_adresini_denetle(adres)
+
+
+def test_gecici_ve_kalici_smtp_kodlari():
+    assert g.gecici_mi(smtplib.SMTPDataError(451, b"gecici"))
+    assert not g.gecici_mi(smtplib.SMTPDataError(554, b"red"))
+    assert g.gecici_mi(smtplib.SMTPRecipientsRefused({"a": (452, b"dolu")}))
+    # Bir alıcı kalıcı reddedildiyse hata kalıcıdır
+    assert not g.gecici_mi(smtplib.SMTPRecipientsRefused({"a": (452, b""), "b": (550, b"")}))
+    assert not g.gecici_mi(ValueError("gecersiz adres"))
 
 
 # ---------------------------------------------------------------------------
-# Kuyruk işleme
+# Veritabanıyla testler
 # ---------------------------------------------------------------------------
 
-@dataclass
-class TurSonucu:
-    gonderilen: int = 0
-    yeniden_denenecek: int = 0
-    hataya_dusen: int = 0
-    atlanan: int = 0
-    sistemsel_hata: str | None = None
+def test_basarili_davet_ve_anahtarin_davet_kabulde_gecerli_olmasi(temiz, ayarlar):
+    hasta_ekle(temiz, 9901)
+    eid = kuyruga_ekle(temiz, 9901)
+    smtp = SahteSmtp()
 
-    def ozet(self) -> str:
-        metin = (
-            f"gönderilen={self.gonderilen}, "
-            f"yeniden denenecek={self.yeniden_denenecek}, "
-            f"hataya düşen={self.hataya_dusen}, "
-            f"atlanan={self.atlanan}"
-        )
-        if self.sistemsel_hata:
-            metin += f", SİSTEMSEL HATA={self.sistemsel_hata}"
-        return metin
+    sonuc = g.bir_tur(ayarlar, smtp_fabrikasi=smtp)
 
+    assert sonuc.gonderilen == 1
+    assert kuyruk(temiz, eid)["durum"] == g.DURUM_GONDERILDI
+    assert smtp.gonderilenler[0]["To"] == "test.9901@ornek.invalid"
 
-def kilit_al(con: psycopg.Connection):
-    alindi = con.execute(
-        "SELECT pg_try_advisory_lock(%s::bigint) AS alindi",
-        (GONDERICI_KILIT_ANAHTARI,)
-    ).fetchone()["alindi"]
+    govde = smtp.gonderilenler[0].get_content()
+    anahtar = re.search(r"\?davet=([A-Za-z0-9_-]+)", govde).group(1)
+    assert hashlib.sha256(anahtar.encode()).hexdigest() == ozet_oku(temiz, 9901)
 
-    if not alindi:
-        raise SystemExit(
-            "HATA: Başka bir e-posta göndericisi zaten çalışıyor."
-        )
-
-
-def bekleyenleri_al(con: psycopg.Connection, sinir: int) -> list[dict]:
-    # Ayrı işlem: tür düzeltmesi kalıcı olur, satır kilitleri hemen bırakılır.
-    # Aynı anda tek gönderici olduğunu danışma kilidi güvence altına alır.
-    with con.transaction():
-        return con.execute(
-            "SELECT * FROM public.eposta_bekleyenleri_al(%s)",
-            (sinir,)
-        ).fetchall()
-
-
-def tek_kaydi_isle(
-    con: psycopg.Connection,
-    ayarlar: Ayarlar,
-    smtp: SmtpOturumu,
-    kayit: dict
-) -> str | None:
-    """Kaydın yeni durumunu döndürür; kayıt atlandıysa None.
-    Sistemsel SMTP hatasında SistemselSmtpHatasi yükseltir."""
-
-    eposta_id = kayit["eposta_id"]
-
-    if kayit["tur"] == "davet":
-        anahtar, ozet = davet_anahtari_uret()
-        try:
-            # Önce özet kaydedilir, sonra e-posta gider: tersi olsaydı
-            # özet yazılamadığında hastanın elinde çalışmayan bir bağlantı kalırdı.
-            with con.transaction():
-                son_tarih = con.execute(
-                    "SELECT public.davet_anahtari_kaydet(%s, %s) AS son_tarih",
-                    (eposta_id, ozet)
-                ).fetchone()["son_tarih"]
-        except errors.InvalidParameterValue:
-            # Hasta bu arada şifresini belirledi; kayıt beklemede kalır ve
-            # sonraki turda bildirim olarak gönderilir.
-            logger.info("eposta_id=%s atlandı: artık davet değil", eposta_id)
-            return None
-
-        konu, govde = davet_iletisi(
-            kayit["alici_ad_soyad"],
-            f"{ayarlar.uygulama_adresi}/?davet={anahtar}",
-            son_tarih
-        )
-    else:
-        konu, govde = bildirim_iletisi(
-            kayit["alici_ad_soyad"],
-            ayarlar.uygulama_adresi
-        )
-
-    hata_turu = None
+    # Python'da üretilen anahtar, SQL'deki davet_kabul ile kabul edilmeli
+    temiz.execute("SET ROLE uygulama")
     try:
-        ileti = ileti_olustur(ayarlar, kayit["alici_eposta"], konu, govde)
-        smtp.gonder(ileti)
-    except SistemselSmtpHatasi:
-        raise
-    except (smtplib.SMTPException, ValueError) as hata:
-        hata_turu = type(hata).__name__
-
-    with con.transaction():
-        durum = con.execute(
-            "SELECT public.eposta_sonucu_kaydet(%s, %s) AS durum",
-            (eposta_id, hata_turu is None)
-        ).fetchone()["durum"]
-
-    if hata_turu is None:
-        logger.info("eposta_id=%s gönderildi (%s)", eposta_id, kayit["tur"])
-    else:
-        logger.warning(
-            "eposta_id=%s gönderilemedi (%s), yeni durum: %s",
-            eposta_id, hata_turu, durum
-        )
-
-    if durum == DURUM_HATA:
-        # Ayrı bağlantıyla yazılır (Nehir'in hata_yonetimi modülü);
-        # e-posta adresi yazılmaz.
-        hata_kaydet(
-            islem_adi=ISLEM_ADI,
-            hata_kodu=hata_turu[:30],
-            mesaj=(
-                f"eposta_id={eposta_id}: e-posta 3 denemede "
-                f"gonderilemedi ({hata_turu})."
-            ),
-            kullanici_id=None,
-            kaynak_veritabani="postgresql"
-        )
-
-    return durum
+        kid = temiz.execute(
+            "SELECT public.davet_kabul(%s, %s, TRUE) AS kid",
+            (anahtar, GECERLI_BCRYPT)
+        ).fetchone()["kid"]
+    finally:
+        temiz.execute("RESET ROLE")
+    assert kid == 9901
 
 
-def bir_tur(ayarlar: Ayarlar) -> TurSonucu:
-    sonuc = TurSonucu()
+def test_uc_kalici_hatadan_sonra_durum_hata(temiz, ayarlar, monkeypatch):
+    kayitlar = []
+    monkeypatch.setattr(g, "hata_kaydet", lambda **k: kayitlar.append(k) or True)
 
-    with psycopg.connect(
-        ayarlar.dsn,
-        autocommit=True,
-        row_factory=dict_row
-    ) as con:
-        kilit_al(con)
+    hasta_ekle(temiz, 9902, GECERLI_BCRYPT)
+    eid = kuyruga_ekle(temiz, 9902, "bildirim")
+    smtp = SahteSmtp(smtplib.SMTPRecipientsRefused(
+        {"test.9902@ornek.invalid": (550, b"no such user")}
+    ))
 
-        kayitlar = bekleyenleri_al(con, TUR_SINIRI)
-        if not kayitlar:
-            return sonuc
+    for beklenen in (1, 2):
+        g.bir_tur(ayarlar, smtp_fabrikasi=smtp)
+        assert kuyruk(temiz, eid) == {"durum": "bekliyor", "deneme_sayisi": beklenen}
 
-        with SmtpOturumu(ayarlar) as smtp:
-            for kayit in kayitlar:
-                try:
-                    durum = tek_kaydi_isle(con, ayarlar, smtp, kayit)
-                except SistemselSmtpHatasi as hata:
-                    sonuc.sistemsel_hata = str(hata)
-                    break
+    sonuc = g.bir_tur(ayarlar, smtp_fabrikasi=smtp)
 
-                if durum is None:
-                    sonuc.atlanan += 1
-                elif durum == DURUM_GONDERILDI:
-                    sonuc.gonderilen += 1
-                elif durum == DURUM_HATA:
-                    sonuc.hataya_dusen += 1
-                else:
-                    sonuc.yeniden_denenecek += 1
-
-    return sonuc
+    assert sonuc.hataya_dusen == 1
+    assert kuyruk(temiz, eid) == {"durum": "hata", "deneme_sayisi": 3}
+    assert len(kayitlar) == 1
+    assert f"eposta_id={eid}" in kayitlar[0]["mesaj"]
+    assert "@" not in kayitlar[0]["mesaj"]  # hata kaydında e-posta adresi yok
 
 
-def sistemsel_hatayi_kaydet(hata_adi: str):
-    logger.error(
-        "Sistemsel SMTP hatası (%s): tur durduruldu, deneme sayıları "
-        "artırılmadı. SMTP_KULLANICI / SMTP_SIFRE ve ağ bağlantısını "
-        "kontrol edin.",
-        hata_adi
-    )
-    hata_kaydet(
-        islem_adi=ISLEM_ADI,
-        hata_kodu=hata_adi[:30],
-        mesaj=(
-            "SMTP baglantisi veya kimlik dogrulamasi basarisiz; "
-            "tur durduruldu, deneme sayilari artirilmadi."
-        ),
-        kullanici_id=None,
-        kaynak_veritabani="postgresql"
+def test_sistemsel_hata_deneme_saymaz_ve_turu_durdurur(temiz, ayarlar):
+    hasta_ekle(temiz, 9903, GECERLI_BCRYPT)
+    hasta_ekle(temiz, 9904, GECERLI_BCRYPT)
+    e1 = kuyruga_ekle(temiz, 9903, "bildirim")
+    e2 = kuyruga_ekle(temiz, 9904, "bildirim")
+
+    sonuc = g.bir_tur(
+        ayarlar,
+        smtp_fabrikasi=SahteSmtp(g.SistemselSmtpHatasi("SMTPAuthenticationError"))
     )
 
-
-# ---------------------------------------------------------------------------
-# Kuru çalıştırma
-# ---------------------------------------------------------------------------
-
-def kuru_calistir(ayarlar: Ayarlar):
-    with psycopg.connect(
-        ayarlar.dsn,
-        autocommit=True,
-        row_factory=dict_row
-    ) as con:
-        # force_rollback: tür düzeltmesi ve kilitler geri alınır,
-        # veritabanında hiçbir şey değişmez.
-        with con.transaction(force_rollback=True):
-            kayitlar = con.execute(
-                "SELECT * FROM public.eposta_bekleyenleri_al(%s)",
-                (100,)
-            ).fetchall()
-
-    if not kayitlar:
-        print("Bekleyen e-posta yok.")
-        return
-
-    print(f"Bekleyen e-posta: {len(kayitlar)} (en fazla 100 gösterilir)")
-    for k in kayitlar:
-        print(
-            f"  eposta_id={k['eposta_id']}  tur={k['tur']}  "
-            f"deneme={k['deneme_sayisi']}  alici={adresi_maskele(k['alici_eposta'])}"
-        )
+    assert sonuc.sistemsel_hata == "SMTPAuthenticationError"
+    assert kuyruk(temiz, e1) == BEKLIYOR_0
+    assert kuyruk(temiz, e2) == BEKLIYOR_0
 
 
-# ---------------------------------------------------------------------------
-# Giriş noktası
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("hata", [
+    smtplib.SMTPDataError(451, b"gecici"),
+    smtplib.SMTPRecipientsRefused({"x": (452, b"kutu dolu")}),
+])
+def test_gecici_smtp_hatasi_deneme_saymaz(temiz, ayarlar, hata):
+    hasta_ekle(temiz, 9905, GECERLI_BCRYPT)
+    eid = kuyruga_ekle(temiz, 9905, "bildirim")
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="E-posta kuyruğu göndericisi")
-    parser.add_argument(
-        "--surekli", action="store_true",
-        help="Durdurulana kadar belirli aralıklarla çalış"
+    sonuc = g.bir_tur(ayarlar, smtp_fabrikasi=SahteSmtp(hata))
+
+    assert sonuc.gecici == 1
+    assert kuyruk(temiz, eid) == BEKLIYOR_0
+
+
+def test_kalici_veri_hatasi_deneme_sayar(temiz, ayarlar):
+    hasta_ekle(temiz, 9906, GECERLI_BCRYPT)
+    eid = kuyruga_ekle(temiz, 9906, "bildirim")
+
+    g.bir_tur(ayarlar, smtp_fabrikasi=SahteSmtp(smtplib.SMTPDataError(554, b"red")))
+
+    assert kuyruk(temiz, eid) == {"durum": "bekliyor", "deneme_sayisi": 1}
+
+
+@pytest.mark.parametrize("hata", [
+    smtplib.SMTPDataError(554, b"kalici"),
+    smtplib.SMTPDataError(451, b"gecici"),
+    g.SistemselSmtpHatasi("SMTPServerDisconnected"),
+])
+def test_basarisiz_gonderim_onceki_anahtari_korur(temiz, ayarlar, hata):
+    hasta_ekle(temiz, 9907)
+    eski = hashlib.sha256(b"EskiAnahtar_0123456789abcdefXYZ").hexdigest()
+    temiz.execute(
+        "UPDATE kullanici SET davet_token_ozeti = %s, "
+        "davet_son_tarih = CURRENT_TIMESTAMP + INTERVAL '1 day' "
+        "WHERE kullanici_id = 9907",
+        (eski,)
     )
-    parser.add_argument(
-        "--aralik", type=int, default=60,
-        help="Sürekli modda turlar arası saniye (en az 10)"
-    )
-    parser.add_argument(
-        "--kuru", action="store_true",
-        help="Yalnızca bekleyenleri listele; hiçbir şey gönderme ya da değiştirme"
-    )
-    args = parser.parse_args(argv)
+    kuyruga_ekle(temiz, 9907)
 
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s"
-    )
+    g.bir_tur(ayarlar, smtp_fabrikasi=SahteSmtp(hata))
 
-    ayarlar = ayarlari_oku(smtp_gerekli=not args.kuru)
-
-    if args.kuru:
-        kuru_calistir(ayarlar)
-        return 0
-
-    if not args.surekli:
-        sonuc = bir_tur(ayarlar)
-        if sonuc.sistemsel_hata:
-            sistemsel_hatayi_kaydet(sonuc.sistemsel_hata)
-        print("Tur tamamlandı:", sonuc.ozet())
-        return 1 if sonuc.sistemsel_hata else 0
-
-    aralik = max(10, args.aralik)
-    son_sistemsel_hata = None
-    logger.info("Sürekli mod: her %s saniyede bir tur (Ctrl+C ile durdurun)", aralik)
-
-    try:
-        while True:
-            try:
-                sonuc = bir_tur(ayarlar)
-            except psycopg.OperationalError as hata:
-                logger.error(
-                    "Veritabanına bağlanılamadı (%s); sonraki turda yeniden denenecek.",
-                    type(hata).__name__
-                )
-            else:
-                # Aynı sistemsel hata her turda hata kaydını doldurmasın:
-                # yalnızca ilk ortaya çıktığında ya da değiştiğinde yazılır.
-                if sonuc.sistemsel_hata and sonuc.sistemsel_hata != son_sistemsel_hata:
-                    sistemsel_hatayi_kaydet(sonuc.sistemsel_hata)
-                son_sistemsel_hata = sonuc.sistemsel_hata
-
-                if sonuc.gonderilen or sonuc.yeniden_denenecek or sonuc.hataya_dusen:
-                    logger.info("Tur: %s", sonuc.ozet())
-
-            time.sleep(aralik)
-    except KeyboardInterrupt:
-        logger.info("Gönderici durduruldu.")
-        return 0
+    assert ozet_oku(temiz, 9907) == eski
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def test_eszamanli_ikinci_gonderici_calismaz(temiz, ayarlar):
+    with psycopg.connect(ayarlar.dsn, autocommit=True) as ilk:
+        alindi = ilk.execute(
+            "SELECT pg_try_advisory_lock(%s::bigint)",
+            (g.GONDERICI_KILIT_ANAHTARI,)
+        ).fetchone()[0]
+        assert alindi
+
+        with pytest.raises(g.BaskaGondericiCalisiyor):
+            g.bir_tur(ayarlar, smtp_fabrikasi=SahteSmtp())
+
+
+def test_yonetici_roluyle_calismayi_reddeder(temiz, ayarlar):
+    yanlis = dataclasses.replace(ayarlar, dsn=os.environ["POSTGRES_DSN"])
+
+    with pytest.raises(g.YanlisVeritabaniRolu):
+        g.bir_tur(yanlis, smtp_fabrikasi=SahteSmtp())

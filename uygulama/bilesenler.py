@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from goruntu_isleme.sozlukler import bolge_tr, cinsiyet_tr, teshis_tr
-from sahte_sorgu import geri_bildirim_kaydet, sonuc_ilgisi_guncelle
+from vt import VtHatasi, geri_bildirim_kaydet, sonuc_ilgisi_guncelle
 
 MODEL_ADLARI = {"clip": "CLIP", "biomedclip": "BiomedCLIP"}
 
@@ -36,7 +36,7 @@ def ilgi_kutusu(sorgu_id, hekim_id, goruntu_id, mevcut=None):
     def kaydet():
         try:
             sonuc_ilgisi_guncelle(None, sorgu_id, hekim_id, goruntu_id, st.session_state[anahtar])
-        except (ValueError, PermissionError):
+        except (ValueError, PermissionError, VtHatasi):
             # Kaydedilemedi: kutu ekranda yanlis durumu gostermesin, onceki degerine doner
             st.session_state[anahtar] = not st.session_state[anahtar]
             st.session_state["ilgi_hatasi"] = True
@@ -146,7 +146,7 @@ def geri_bildirim_formu(sorgu_id, hekim_id, mevcut=None):
             return
         try:
             geri_bildirim_kaydet(None, sorgu_id, hekim_id, secim == "Evet", yorum.strip() or None)
-        except (ValueError, PermissionError):
+        except (ValueError, PermissionError, VtHatasi):
             st.error("Geri bildirim kaydedilemedi. Lütfen tekrar deneyin.")
             return
         # Formun kayitli degerle yeniden cizilmesi icin sayfa yenilenir

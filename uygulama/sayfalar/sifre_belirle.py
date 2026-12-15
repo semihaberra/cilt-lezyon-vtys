@@ -3,7 +3,7 @@ E-postadaki baglanti (<uygulama adresi>/?davet=<anahtar>) ile acilir; giris gere
 import streamlit as st
 
 from kvkk_metni import ACIK_RIZA, AYDINLATMA_METNI
-from sahte_davet import DavetHatasi, davet_kabul
+from vt import DavetHatasi, davet_kabul
 from sifre_kontrol import EN_AZ_SIFRE, SifreHatasi, sifre_kural_hatasi, sifre_ozetle
 
 st.title("DermaSearch · Şifrenizi belirleyin")

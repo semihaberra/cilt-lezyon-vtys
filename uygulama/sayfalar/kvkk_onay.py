@@ -4,8 +4,7 @@ import streamlit as st
 
 from kimlik import rol_gerekli
 from kvkk_metni import ACIK_RIZA, AYDINLATMA_METNI
-from sahte_hesap import HesapHatasi, kvkk_onayla
-from sahte_oturum import uygulama_baglantisi
+from vt import HesapHatasi, kvkk_onayla, uygulama_baglantisi
 
 rol_gerekli("hasta")
 hasta = st.session_state["kullanici"]

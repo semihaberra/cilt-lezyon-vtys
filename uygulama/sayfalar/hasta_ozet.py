@@ -5,8 +5,7 @@ import logging
 import streamlit as st
 
 from kimlik import rol_gerekli
-from sahte_oturum import uygulama_baglantisi
-from sahte_paylasim import PaylasimHatasi, hasta_paylasimlari, paylasim_goruntulendi
+from vt import PaylasimHatasi, hasta_paylasimlari, paylasim_goruntulendi, uygulama_baglantisi
 
 rol_gerekli("hasta")
 # Menu zaten yalnizca onay sayfasini gosteriyor; bu ikinci kontrol sayfa baska yoldan acilirsa diye

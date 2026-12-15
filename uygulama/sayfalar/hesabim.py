@@ -3,9 +3,8 @@ hesap silme talebi (FR-68)."""
 import streamlit as st
 
 from kvkk_metni import AYDINLATMA_METNI
-from sahte_hesap import (HesapHatasi, hesap_silme_talebi_olustur, kendi_sifre_ozetini_oku,
-                         sifre_degistir)
-from sahte_oturum import uygulama_baglantisi
+from vt import (HesapHatasi, hesap_silme_talebi_olustur, kendi_sifre_ozetini_oku, sifre_degistir,
+                uygulama_baglantisi)
 from sifre_kontrol import (EN_AZ_SIFRE, SifreHatasi, sifre_dogru_mu, sifre_kural_hatasi,
                            sifre_ozetle)
 
@@ -49,7 +48,9 @@ if degistir:
                     st.stop()
                 # 2) Yeni ozet uretilir; fonksiyon arada sifrenin degismedigini de kontrol eder
                 yeni_ozet = sifre_ozetle(yeni)
-                sifre_degistir(baglanti, eski_ozet, yeni_ozet)
+                if not sifre_degistir(baglanti, eski_ozet, yeni_ozet):
+                    # 015: kayitli ozet bu arada degistiyse FALSE doner
+                    raise HesapHatasi("Şifreniz bu sırada değişmiş görünüyor. Lütfen tekrar deneyin.")
         except (SifreHatasi, HesapHatasi) as e:
             st.error(str(e))
         else:

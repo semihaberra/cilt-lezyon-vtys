@@ -5,6 +5,7 @@
 psycopg[binary]
 pgvector
 qdrant-client
+tenacity             # Qdrant deposunun yeniden deneme mantigi (veritabani/qdrant/hata.py)
 
 # Vektör üretimi (CLIP ve BiomedCLIP)
 # Sürümler sabit: vektörler bu sürümlerle üretildi (FR-02)

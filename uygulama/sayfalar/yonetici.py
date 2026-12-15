@@ -7,17 +7,15 @@ import pandas as pd
 import streamlit as st
 
 from kimlik import rol_gerekli
-from sahte_oturum import uygulama_baglantisi
-from sahte_ayar import AyarHatasi, vektor_veritabani_degistir, vektor_veritabani_oku
+from vt import (AyarHatasi, VtHatasi, uygulama_baglantisi, vektor_veritabani_degistir,
+                vektor_veritabani_oku, veri_seti_ozeti)
 from sifre_kontrol import EN_AZ_SIFRE, SifreHatasi, sifre_kural_hatasi, sifre_ozetle
-from sahte_kullanici import (KullaniciHatasi, kullanici_olustur, kullanici_durum_degistir,
-                             kullanicilari_listele)
+from vt import KullaniciHatasi, kullanici_olustur, kullanici_durum_degistir, kullanicilari_listele
 
 rol_gerekli("yonetici")
 yonetici = st.session_state["kullanici"]
 
 KOK = Path(__file__).resolve().parents[2]
-VERI = KOK / "veri"
 SONUCLAR = KOK / "kiyaslama" / "sonuclar"
 VERI_SETLERI = {"isic2020": "ISIC 2020", "ham10000": "HAM10000"}
 ROLLER = {"hekim": "Hekim", "hasta": "Hasta", "yonetici": "Yönetici"}
@@ -30,18 +28,12 @@ ozet_sekme, kullanici_sekme, model_sekme, vt_sekme, ayar_sekme = st.tabs(
 
 
 # ---------------------------------------------------------------- Veri seti ozeti (FR-56)
-@st.cache_data
-def ust_veri():
-    return pd.read_parquet(VERI / "ust_veri.parquet",
-                           columns=["goruntu_id", "lezyon_id", "hasta_id", "veri_seti",
-                                    "teshis", "teshis_kod", "kopya_mi"])
-
-
+# Nehir #17-3: ozet veritabanindaki guncel kayitlardan hesaplanir (parquet'ten degil)
 with ozet_sekme:
     try:
-        df = ust_veri()
-    except FileNotFoundError:
-        st.error("Üst veri dosyası bulunamadı (veri/ust_veri.parquet). Veriyi indirip veri klasörüne koyun.")
+        df = veri_seti_ozeti(yonetici["id"])
+    except VtHatasi as e:
+        st.error(str(e))
     else:
         kopya = df["kopya_mi"].fillna(False).astype(bool)
         aranabilir = df[~kopya]

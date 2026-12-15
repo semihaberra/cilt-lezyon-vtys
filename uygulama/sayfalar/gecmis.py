@@ -4,9 +4,8 @@ import pandas as pd
 import streamlit as st
 
 from kimlik import rol_gerekli
-from sahte_depo import SahteDepo, VERI
-from veri_seti import resim_yolu
-from sahte_sorgu import gecmis_sorgular, sorgu_detayi, sorgu_kaydet, yeniden_ara
+from vt import (VERI, VtHatasi, gecmis_sorgular, resim_yolu, sorgu_detayi, sorgu_kaydet,
+                yeniden_ara)
 from bilesenler import (MODEL_ADLARI, SIRALAMALAR, filtre_ozeti, sirala, kotu_huylu_ozeti,
                         sonuc_karti, ilgi_kutusu, ilgi_hatasi_goster, geri_bildirim_formu,
                         sonuc_tablosu, disa_aktar)
@@ -15,20 +14,14 @@ rol_gerekli("hekim")
 hekim = st.session_state["kullanici"]
 
 
-@st.cache_resource
-def depolar_getir():
-    # ileride: {"pgvector": OturumluPgvectorDeposu(...), "qdrant": QdrantDeposu(salt_okuma=True)}
-    depo = SahteDepo()
-    return {"pgvector": depo, "qdrant": depo}
-
 st.title("Geçmiş aramalar")
 if "yeniden_arama_mesaji" in st.session_state:
     st.success(st.session_state.pop("yeniden_arama_mesaji"))
 
 try:
     kayitlar = gecmis_sorgular(None, hekim["id"], limit=100)
-except (ValueError, PermissionError):
-    st.error("Geçmiş aramalar yüklenemedi. Lütfen tekrar deneyin.")
+except VtHatasi as e:
+    st.error(f"Geçmiş aramalar yüklenemedi. {e}")
     st.stop()
 
 if not kayitlar:
@@ -54,8 +47,8 @@ if not secili:
 sorgu_id = kayitlar[secili[0]]["sorgu_id"]
 try:
     detay = sorgu_detayi(None, sorgu_id, hekim["id"])
-except (ValueError, PermissionError):
-    st.error("Bu arama açılamadı.")
+except VtHatasi as e:
+    st.error(f"Bu arama açılamadı. {e}")
     st.stop()
 
 st.subheader(f"Sorgu #{sorgu_id}")
@@ -65,13 +58,15 @@ st.caption(f"{filtre_ozeti(detay['sorgu']['filtreler'])} · veritabanı: "
 # Yeniden arama: kayitli model, filtreler ve kayitli veritabani surumuyle; yeni kayit olusturur
 if st.button("Bu aramayı yeniden çalıştır"):
     try:
-        sonuc = yeniden_ara(None, sorgu_id, hekim["id"], depolar_getir())
+        # Kayitli surumun deposu (pgvector ya da Qdrant) ve kayitli sorgu vektoru kullanilir
+        sonuc = yeniden_ara(None, sorgu_id, hekim["id"])
         yeni_id = sorgu_kaydet(None, hekim["id"], sonuc["model"], sonuc["filtre"], sonuc["sonuclar"],
                                sonuc["yanit_suresi_ms"], sonuc["k"],
+                               sorgu_vektoru=sonuc.get("vektor"),
                                kaynak_goruntu_id=sonuc["kaynak_goruntu_id"],
                                surum=sonuc["surum"], gruplu=sonuc["gruplu"])
-    except (ValueError, PermissionError):
-        st.error("Arama yeniden çalıştırılamadı. Lütfen tekrar deneyin.")
+    except VtHatasi as e:
+        st.error(f"Arama yeniden çalıştırılamadı. {e}")
     else:
         st.session_state["yeniden_arama_mesaji"] = (
             f"Sorgu #{sorgu_id} yeniden çalıştırıldı ve #{yeni_id} olarak kaydedildi "
@@ -88,7 +83,7 @@ else:
     kotu_huylu_ozeti(sonuclar)
     secim = st.selectbox("Sırala", SIRALAMALAR, key="gecmis_siralama")
     kaynak_goruntu = detay["sorgu"]["kaynak_goruntu_id"]
-    sorgu_resmi = resim_yolu(kaynak_goruntu) if kaynak_goruntu else None
+    sorgu_resmi = resim_yolu(hekim["id"], kaynak_goruntu) if kaynak_goruntu else None
     if sorgu_resmi:
         st.caption(f"Sorgu görüntüsü veri setinden seçildi: {kaynak_goruntu}. "
                    "'Büyüt' ile sonuçla yan yana karşılaştırabilirsiniz.")

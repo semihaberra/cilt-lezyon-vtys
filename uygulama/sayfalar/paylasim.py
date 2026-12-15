@@ -3,9 +3,8 @@ yaptigi paylasimlari gorur ve geri alabilir."""
 import streamlit as st
 
 from kimlik import rol_gerekli
-from sahte_oturum import uygulama_baglantisi
-from sahte_paylasim import (PaylasimHatasi, paylasim_olustur, hekim_paylasimlari,
-                            paylasim_geri_al)
+from vt import (PaylasimHatasi, paylasim_olustur, hekim_paylasimlari, paylasim_geri_al,
+                uygulama_baglantisi)
 
 rol_gerekli("hekim")
 hekim = st.session_state["kullanici"]
@@ -19,8 +18,8 @@ KONTROL_ONERILERI = [
 ]
 
 st.title("Paylaşımlar")
-st.caption(":orange[E-posta gönderimi şu an simülasyondur: hastaya bildirim ve davet e-postası "
-           "gerçekten gönderilmiyor. Gerçek e-posta entegrasyonu tamamlanınca gönderilecek.]")
+st.caption("Paylaşım kaydedilince hastaya gidecek e-posta kuyruğa eklenir; e-posta gönderici "
+           "çalışırken gönderilir.")
 
 # --- Yeni paylasim ---
 st.subheader("Sonucu hastayla paylaş")
@@ -51,8 +50,7 @@ else:
                                  kontrol_onerisi=kontrol,
                                  hasta_ad_soyad=ad.strip() or None)
             st.success("Sonuç paylaşıldı. Hastaya bildirim e-postası gidecek; kayıtlı hesabı yoksa "
-                       "şifre belirleme daveti gidecek. (Şu an simülasyon: e-posta gerçekten "
-                       "gönderilmedi.)")
+                       "şifre belirleme daveti gidecek.")
         except PaylasimHatasi as e:
             st.error(str(e))
 

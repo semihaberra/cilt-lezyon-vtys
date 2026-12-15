@@ -1,7 +1,7 @@
 # PostgreSQL Gereksinim ve Dosya Eslestirmesi
 
 Hazirlayan: Nehir Mani
-Guncelleme: 15 Aralik 2026
+Guncelleme: 16 Aralik 2026
 
 Durumlar:
 - Hazir: Uygulanmis ve ilgili kontroller yapilmis.
@@ -12,7 +12,7 @@ Durumlar:
 
 | Gereksinim | Dosya | Durum |
 |---|---|---|
-| DBR-01 - DBR-16 Varliklar | 002_tablolar.sql, 014-016 SQL, ER diyagrami | ERD son guncellemesi bekliyor |
+| DBR-01 - DBR-16 Varliklar | 002_tablolar.sql, 014-016 SQL, ER diyagrami | ERD guncellendi; nehir/erd-final, c4c6b35 |
 | DBR-45 Ust veri dogrulama | ortak_veri_kontrol.py | Hazir |
 | FR-49 Ust veri kontrolu | ortak_veri_kontrol.py | Hazir |
 | NFR-05 Veri butunlugu | 002_tablolar.sql, 003_kisitlar.sql | Hazir |
@@ -47,13 +47,13 @@ Durumlar:
 | DBR-95 | Teshis dagilimi | 005_gorunumler.sql | Hazir |
 | DBR-96 | Model secimi ve RRF | pgvector_depo.py, rrf_arama.py, rrf_kayit.py | Ortak RRF testleri basarili |
 | DBR-97 | Geri bildirimle arama | oneri_arama.py | Hazir |
-| DBR-98 | Metinle arama | metin_arama.py | Kismi |
-| DBR-99 | Kopya tespiti | kopya_tespiti.py | Hazir |
+| DBR-98 | Metinle arama | metin_arama.py | Gercek CLIP testi basarili; arayuz kabul testi bekliyor |
+| DBR-99 | Kopya tespiti | kopya_tespiti.py | Tam tarama basarili; 34 aday cift |
 | DBR-100 | COPY ile toplu yukleme | veri_yukle.py, pgvector_depo.py | Hazir |
 | DBR-101 | Guncelleme ve silme | pgvector_islemler.py, indeks_bakimi.py | Hazir |
 | DBR-102 | Halfvec | halfvec.py, 010_vektor_indeksleri.sql | Hazir |
 | DBR-103 | Vektor boyutu | 002_tablolar.sql | Hazir |
-| DBR-104 | Yedekleme ve geri yukleme | Semiha ile ortak calisma | Kismi |
+| DBR-104 | Yedekleme ve geri yukleme | Semiha ile ortak calisma | Izole geri yukleme testi basarili; nihai entegrasyon bekliyor |
 | DBR-105 | Hata yonetimi | hata_yonetimi.py | Hazir |
 | DBR-106 | Yeniden deneme | pgvector_guvenli_depo.py | Hazir |
 | DBR-107 | EXPLAIN ANALYZE | sorgu_plani_incelemeleri.md | Hazir |
@@ -186,7 +186,7 @@ Bu dosyalar GitHub deposuna eklenmemistir.
 | FR-15 | 015_kullanici_hesap_fonksiyonlari.sql | Giris SQL altyapisi test edildi |
 | FR-17 | 015_kullanici_hesap_fonksiyonlari.sql | Sifre degistirme test edildi |
 | FR-67 | 007, 008, 015, 016 SQL | Denetim kayitlari test edildi |
-| FR-68 | 015_kullanici_hesap_fonksiyonlari.sql | Silme talebi test edildi |
+| FR-68 | 015_kullanici_hesap_fonksiyonlari.sql | Silme talebi test edildi; talebin islenmesi bekliyor |
 | NFR-30 | 015_kullanici_hesap_fonksiyonlari.sql | KVKK onay kaydi ve RLS erisim kontrolu test edildi (14/14) |
 | FR-69 | 016_sistem_ayarlari.sql | Sistem ayari test edildi |
 | NFR-32 | depo.py, pgvector_depo.py | Ortak arayuz hazir |
@@ -198,8 +198,8 @@ Bu dosyalar GitHub deposuna eklenmemistir.
 FR-69 ile sistem_ayari tablosu eklenmistir.
 Orijinal 16 varliga ek olarak semada 17 tablo bulunur.
 
-014-016 betikleri gecici test ortamina uygulanmistir.
-Asil veritabanina kalici uygulama ve ERD guncellemesi beklemektedir.
+014-016 betiklerinin kalici uygulamasi 16 Aralik 2026 tarihinde tamamlanmistir.
+ER diyagrami c4c6b35 commit'i ile guncellenmistir.
 
 IndeksTesti tablosuna 102 holdout deney sonucu aktarilmistir.
 50 PostgreSQL ve 52 Qdrant sonucu bulunur.
@@ -218,3 +218,22 @@ FR-72: Sevval ve Dilara ile ortak entegrasyon.
 Gercek CLIP testi Semiha tarafindan tamamlandi.
 Google OAuth, e-posta, yedekleme ve Streamlit icin
 ekip entegrasyonu ve ortak kabul sonuclari ayri degerlendirilir.
+
+
+## 9. Nihai teknik durum - 16 Aralik 2026
+
+- 001-016 SQL semasi yerel PostgreSQL ortaminda hazirdir.
+- 17 tablo ve 20 yabanci anahtar bulunur.
+- 43141 goruntu, 436 kopya ve 86282 vektor korunmustur.
+- 105 SQL, 46 Python ve 7 gercek baglanti kontrolu basarilidir.
+- Toplam: 158/158.
+- 102 holdout deney sonucu IndeksTesti tablosuna aktarilmistir.
+- CLIP tam kopya taramasinda 34 aday cift bulunmustur.
+- Tarama suresi 29.666 saniyedir.
+- Kopya adaylari mevcut veri kayitlarini degistirmemistir.
+- Nihai ERD: nehir/erd-final, c4c6b35.
+
+Kopya taramasi kaniti: kopya_tarama_sonuclari.md
+
+Ortak kabul testleri, PR birlestirmeleri ve ekip
+entegrasyonu ayri olarak tamamlanacaktir.

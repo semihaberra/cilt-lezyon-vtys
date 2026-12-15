@@ -1,7 +1,7 @@
 # PostgreSQL ve pgvector Kurulum ve Kullanim Rehberi
 
 Hazirlayan: Nehir Mani
-Guncelleme: 15 Aralik 2026
+Guncelleme: 16 Aralik 2026
 
 ## 1. Ortam
 
@@ -47,10 +47,10 @@ gerceklestirilmistir.
 | 015 | 015_kullanici_hesap_fonksiyonlari.sql | nehir/vaka-deposu |
 | 016 | 016_sistem_ayarlari.sql | nehir/vaka-deposu |
 
-014-016 betikleri test edilmis, asil veritabanina
-kalici olarak henuz uygulanmamistir.
+014-016 betikleri test edilmis ve 16 Aralik 2026 tarihinde
+asil veritabanina kalici olarak uygulanmistir.
 
-001-011 ve 013-016 betikleri izole ve bos PostgreSQL ortaminda
+001-016 betikleri izole ve bos PostgreSQL ortaminda
 basariyla test edilmistir.
 
 006 numarali betik vtys veritabani adini kullanir.
@@ -227,10 +227,9 @@ Dallar birlestirildiginde kaynak yolu guncellenmelidir.
 
 ## 12. Bilinen eksikler
 
-- ER diyagraminin guncellenmesi
 - FR-69 yapilandirma varsayilani ve arayuz entegrasyonu
-- Ortak PostgreSQL-Qdrant kiyaslamasi
-- Yedekleme ve geri yukleme entegrasyonu
+- Ortak kiyaslama sonuclarinin nihai kabul ve rapor entegrasyonu
+- Yedekleme ve geri yuklemenin nihai ekip entegrasyonu
 - Streamlit uctan uca uygulama testleri
 
 Filtreli aramalarda 200 ms performans hedefi
@@ -432,3 +431,23 @@ sistem ayarlarini degistiremez.
 
 Giris hesaplarinin sifreleri yerel ortamda belirlenir.
 Sifreler GitHub'a eklenmez.
+
+
+## 16. Nihai ER diyagrami ve kopya taramasi
+
+ER diyagrami nehir/erd-final dalinda c4c6b35 commit'i
+ile 17 tablolu guncel semaya uygun hale getirilmistir.
+
+Kopya taramasi sonuclari:
+
+- kopya_tarama_sonuclari.md
+- kiyaslama/sonuclar/olasi_kopyalar_pgvector_clip_099.csv
+
+CLIP modeli, 0.99 esik ve 10 komsu ile
+42705 aranabilir goruntu taranmistir.
+
+34 aday cift bulunmustur.
+Mevcut kopya isaretleri degistirilmemistir.
+
+Qdrant ile kimlik bazinda karsilastirma icin
+Qdrant sonuc dosyasi gereklidir.

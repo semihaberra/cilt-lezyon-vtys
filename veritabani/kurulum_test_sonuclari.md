@@ -60,7 +60,7 @@ dogrudan kullanmaktadir. Birlesik kurulum testi
 ortak Docker yapilandirmasindaki vtys adi ile
 basariyla tamamlanmistir.
 
-012 numarali RRF taslak betigi bu teste dahil
+O tarihte 012 numarali olan RRF taslak betigi bu teste dahil
 edilmemistir.
 
 SQL dosyalari ilgili Git dallarindan okunmustur.
@@ -129,6 +129,56 @@ Uygulama sonrasi veri sayilari:
 Testler izole konteynerlerde yapilmistir.
 Gecici konteynerler temizlenmistir.
 
-012 RRF taslagi kurulum testine dahil edilmemistir.
+O tarihte 012 numarali olan RRF taslagi kurulum testine dahil edilmemistir.
 Gercek Streamlit entegrasyonu henuz tamamlanmamistir.
-FR-67 goruntuleme ve geri alma denetim kayitlari beklemektedir.
+O tarihte FR-67 goruntuleme ve geri alma denetim kayitlari beklemekteydi.
+
+## Guncel birlesik kurulum - 15 Aralik 2026
+
+| Betikler | Kaynak | Commit |
+|---|---|---|
+| 001-009 | origin/main | 7f64049 |
+| 010-011, 013-016 | nehir/vaka-deposu | 552faf8 |
+
+Test betigi commit: 11dde9b
+
+| Kontrol | Sonuc |
+|---|---:|
+| SQL dosyasi | 15 |
+| Tablo | 17 |
+| Birincil anahtar | 17 |
+| Yabanci anahtar | 20 |
+| CHECK kisiti | 18 |
+| UNIQUE kisiti | 4 |
+| Normal gorunum | 12 |
+| Somutlastirilmis gorunum | 1 |
+| Yeni RRF sutunu | 6 |
+| Guvenli hesap fonksiyonu | 8 |
+| Guvenli sistem ayari fonksiyonu | 2 |
+
+Ek kontroller:
+
+- Yabanci anahtar kisitlari dogrulanmistir.
+- IndeksTesti bellek alani NULL kabul eder.
+- Sistem ayarinin varsayilani pgvector'dur.
+- Giris ve uygulama rolleri ayrilmistir.
+- Kullanici tablosuna dogrudan okuma engellenmistir.
+- E-posta tetikleyicisi korunmustur.
+- pgvector surumu 0.8.7 olarak dogrulanmistir.
+- Gecici konteyner temizlenmistir.
+
+015 hesap fonksiyonlari: 20 islevsel kontrol basarili.
+016 sistem ayari: 14 kontrol basarili.
+Sorgu tutarliligi: 7 kontrol basarili.
+
+Paylasim islemlerinde 37, yonetici hesap islemlerinde
+36 onceki islev ve guvenlik testi basarilidir.
+
+012 numarali betik Semiha'ya ayrilmistir.
+RRF betiginin guncel numarasi 014'tur.
+
+014-016 asil veritabanina henuz kalici uygulanmamistir.
+012 dahil nihai kurulum ve gercek uygulama testi beklemektedir.
+
+Onceki bolumlerdeki gercek veri sayilari ve yetim kayit
+kontrolleri daha onceki veritabani testlerine aittir.

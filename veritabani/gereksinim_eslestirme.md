@@ -1,7 +1,7 @@
 # PostgreSQL Gereksinim ve Dosya Eslestirmesi
 
 Hazirlayan: Nehir Mani
-Guncelleme: 11 Aralik 2026
+Guncelleme: 15 Aralik 2026
 
 Durumlar:
 - Hazir: Uygulanmis ve ilgili kontroller yapilmis.
@@ -12,12 +12,12 @@ Durumlar:
 
 | Gereksinim | Dosya | Durum |
 |---|---|---|
-| DBR-01 - DBR-16 Varliklar | 002_tablolar.sql, ER diyagrami | Hazir |
+| DBR-01 - DBR-16 Varliklar | 002_tablolar.sql, 014-016 SQL, ER diyagrami | ERD son guncellemesi bekliyor |
 | DBR-45 Ust veri dogrulama | ortak_veri_kontrol.py | Hazir |
 | FR-49 Ust veri kontrolu | ortak_veri_kontrol.py | Hazir |
 | NFR-05 Veri butunlugu | 002_tablolar.sql, 003_kisitlar.sql | Hazir |
 | NFR-21 Surumlu sema | Numarali SQL betikleri | Hazir |
-| FR-08 Sorgu ve sonuc kaydi | sorgu_kayit.py | Hazir; RRF kismi |
+| FR-08 Sorgu ve sonuc kaydi | sorgu_kayit.py, rrf_kayit.py | SQL ve entegrasyon testleri basarili |
 | FR-11 Toplu yukleme | veri_yukle.py, pgvector_depo.py | Hazir |
 | NFR-14 Toplu yukleme islemi | veri_yukle.py, pgvector_depo.py | Hazir |
 
@@ -45,7 +45,7 @@ Durumlar:
 | DBR-93 | Gruplu arama | pgvector_depo.py | Hazir |
 | DBR-94 | Benzerlik esigi | pgvector_depo.py | Hazir |
 | DBR-95 | Teshis dagilimi | 005_gorunumler.sql | Hazir |
-| DBR-96 | Model secimi ve RRF | pgvector_depo.py, rrf_arama.py, rrf_kayit.py | Kismi |
+| DBR-96 | Model secimi ve RRF | pgvector_depo.py, rrf_arama.py, rrf_kayit.py | Ortak RRF testleri basarili |
 | DBR-97 | Geri bildirimle arama | oneri_arama.py | Hazir |
 | DBR-98 | Metinle arama | metin_arama.py | Kismi |
 | DBR-99 | Kopya tespiti | kopya_tespiti.py | Hazir |
@@ -73,7 +73,7 @@ Durumlar:
 | DBR-86 Bellek ayarlari | bellek.py, shared_buffers.py | On deney |
 | DBR-87 Halfvec | halfvec.py | On deney |
 | DBR-88 Indeks bakimi | indeks_bakimi.py | Hazir |
-| DBR-89 Deney sonuclarinin saklanmasi | indeks_testi tablosu | Bekliyor |
+| DBR-89 Deney sonuclarinin saklanmasi | 013_indeks_testi_bellek.sql, indeks_testi tablosu | 102 sonuc aktarildi |
 
 60 on deney senaryosunun aktarim dosyasi hazirdir.
 Olculmeyen performans alanlari icin sahte deger
@@ -87,10 +87,10 @@ uretilmemistir.
 - performans_on_deneyleri.md
 - sorgu_plani_incelemeleri.md
 
-Birlesik kurulum: 11 SQL betigi, 16 tablo.
+Birlesik kurulum: 15 SQL betigi, 17 tablo; 012 bekleniyor.
 Veri butunlugu: 20 yabanci anahtar, 0 yetim kayit.
 Vektorler: 86282 kayit, tumu 512 boyutlu.
-Hata yonetimi: 53 basarili kontrol.
+Hata yonetimi: onceki 53 kontrol ve guncel Qdrant entegrasyon testleri basarili.
 
 ## 6. Ekip bagimliliklari
 
@@ -125,7 +125,7 @@ karsilandigina dair nihai kabul belgesi degildir.
 | FR-59 Hasta ozeti | SQL fonksiyonu hazir |
 | FR-62 Paylasimi geri alma | RLS kontrollu SQL guncellemesi test edildi |
 | FR-63 E-posta bildirimi | Veritabani tetikleyicisi hazir |
-| FR-67 Denetim kaydi | Olusturma hazir; goruntuleme ve geri alma bekliyor |
+| FR-67 Denetim kaydi | Olusturma, goruntuleme, geri alma ve hesap islemleri SQL destegi hazir |
 | NFR-28 Hasta veri gizliligi | SQL listeleme testleri basarili |
 
 Yeni fonksiyonlar:
@@ -177,3 +177,43 @@ Yerel sonuc dosyalari:
 - veri/model_karsilastirma_plan.json
 
 Bu dosyalar GitHub deposuna eklenmemistir.
+
+## 8. Son gelistirmeler - 15 Aralik 2026
+
+| Gereksinim | Dosya | Durum |
+|---|---|---|
+| FR-14, FR-19 | 007_davet_kullanici.sql | Yonetici hesap fonksiyonlari hazir |
+| FR-15 | 015_kullanici_hesap_fonksiyonlari.sql | Giris SQL altyapisi test edildi |
+| FR-17 | 015_kullanici_hesap_fonksiyonlari.sql | Sifre degistirme test edildi |
+| FR-67 | 007, 008, 015, 016 SQL | Denetim kayitlari test edildi |
+| FR-68 | 015_kullanici_hesap_fonksiyonlari.sql | Silme talebi test edildi |
+| NFR-30 | 015_kullanici_hesap_fonksiyonlari.sql | KVKK onay kaydi test edildi |
+| FR-69 | 016_sistem_ayarlari.sql | Sistem ayari test edildi |
+| NFR-32 | depo.py, pgvector_depo.py | Ortak arayuz hazir |
+| DBR-96 | rrf_arama.py, rrf_kayit.py | Ortak RRF kaydi ve gecmis testleri basarili |
+| DBR-110 | sorgu_gecmisi.py, 014 SQL | Iki vektorle RRF gecmisi test edildi |
+| DBR-115 | sorgu_tutarliligi.py | Sorgu kimlikleri kontrolu test edildi |
+| FR-66, DBR-105, DBR-106 | qdrant_hata_entegrasyonu.py | Guncel callback testleri basarili |
+
+FR-69 ile sistem_ayari tablosu eklenmistir.
+Orijinal 16 varliga ek olarak semada 17 tablo bulunur.
+
+014-016 betikleri gecici test ortamina uygulanmistir.
+Asil veritabanina kalici uygulama ve ERD guncellemesi beklemektedir.
+
+IndeksTesti tablosuna 102 holdout deney sonucu aktarilmistir.
+50 PostgreSQL ve 52 Qdrant sonucu bulunur.
+Olculmeyen PostgreSQL bellek degerleri NULL olarak tutulur.
+
+Ortak RRF, arayuz ve sorgu gecmisi icin kullanilir.
+Qdrant yerlesik RRF, ayri hizli arama yontemidir.
+Yerlesik RRF puani kosinus benzerligi olarak kaydedilmez.
+
+FR-69 icin yapilandirmadan ilk kurulum tercihi ve
+arayuz entegrasyonu ekipce tamamlanacaktir.
+
+FR-64: Semiha sorumlulugunda.
+FR-72: Sevval ve Dilara ile ortak entegrasyon.
+
+Gercek CLIP, Google OAuth, e-posta, yedekleme ve
+Streamlit uctan uca kabul testleri ayri degerlendirilir.

@@ -1,4 +1,4 @@
-﻿import os
+import os
 import time
 
 from pathlib import Path
@@ -64,6 +64,332 @@ def reddedilmeli(fonksiyon):
     raise AssertionError(
         "Yetkisiz erisim kabul edildi."
     )
+
+
+def qdrant_kontrolu(
+    con,
+    oturum,
+    hekim,
+    diger_hekim,
+    hasta,
+    normal_sonuclar
+):
+
+    from qdrant_client import QdrantClient, models as m
+    from veritabani.qdrant.depo import QdrantDeposu
+    from veritabani.qdrant.sorgu_deposu import SorguDeposu
+
+    oturum("hekim", hekim)
+
+    istemci = QdrantClient(":memory:")
+
+    try:
+
+        istemci.create_collection(
+            "rrf_test_vakalari",
+            vectors_config={
+                ad: m.VectorParams(
+                    size=512,
+                    distance=m.Distance.COSINE
+                )
+                for ad in ("clip", "biomedclip")
+            }
+        )
+
+        vaka_deposu = QdrantDeposu(
+            "rrf_test_vakalari",
+            istemci=istemci
+        )
+
+        sorgu_deposu = SorguDeposu(
+            istemci=istemci
+        )
+
+        sorgu_deposu.hazirla()
+
+        e0, e1, e2 = np.eye(
+            512,
+            dtype=np.float32
+        )[:3]
+
+        kayitlar = []
+
+        for i, s in enumerate(normal_sonuclar[:6]):
+
+            a = 0.55 + i * 0.05
+            b = 0.90 - i * 0.05
+
+            kayitlar.append({
+                "goruntu_id": s.goruntu_id,
+                "lezyon_id": s.lezyon_id,
+                "teshis": s.teshis,
+                "kotu_huylu": s.kotu_huylu,
+                "kopya_mi": False,
+                "vektorler": {
+                    "clip": (
+                        a * e0
+                        + np.sqrt(1 - a*a) * e2
+                    ).tolist(),
+                    "biomedclip": (
+                        b * e1
+                        + np.sqrt(1 - b*b) * e2
+                    ).tolist()
+                }
+            })
+
+        assert vaka_deposu.toplu_yukle(kayitlar) == 6
+
+        filtre = Filtre()
+
+        qdrant_ids = []
+
+        def vektor_oku(sorgu_id, model):
+
+            kayit = sorgu_deposu.oku(sorgu_id)
+
+            if kayit is None:
+                return None
+
+            return kayit["vektorler"].get(model)
+
+        for gruplu in (False, True):
+
+            sonuclar = rrf_ara(
+                vaka_deposu,
+                e0,
+                e1,
+                4,
+                filtre,
+                rrf_k=30,
+                aday_sayisi=6,
+                gruplu=gruplu
+            )
+
+            assert sonuclar
+
+            sorgu_id = rrf_sorgu_kaydet(
+                baglanti=con,
+                hekim_id=hekim,
+                filtre=filtre,
+                sonuclar=sonuclar,
+                yanit_suresi_ms=20,
+                k=4,
+                clip_vektoru=e0,
+                biomedclip_vektoru=e1,
+                rrf_k=30,
+                aday_sayisi=6,
+                gruplu=gruplu,
+                surum="qdrant",
+                qdrant_sorgu_deposu=sorgu_deposu
+            )
+
+            qdrant_ids.append(sorgu_id)
+
+            kayit = sorgu_deposu.oku(sorgu_id)
+
+            assert kayit is not None
+            assert set(kayit["vektorler"]) == {
+                "clip", "biomedclip"
+            }
+
+            assert kayit["payload"]["sorgu_id"] == sorgu_id
+            assert kayit["payload"]["kullanici_id"] == hekim
+
+            assert np.allclose(
+                kayit["vektorler"]["clip"], e0
+            )
+
+            assert np.allclose(
+                kayit["vektorler"]["biomedclip"], e1
+            )
+
+            print("BASARILI: Qdrant iki vektor tek sorgu kimligi")
+
+            satir = con.execute("""
+                SELECT
+                    sorgu_vektoru IS NULL AS clip_bos,
+                    sorgu_vektoru_biomedclip IS NULL AS bio_bos
+                FROM sorgu
+                WHERE sorgu_id = %s
+            """, (sorgu_id,)).fetchone()
+
+            assert satir["clip_bos"]
+            assert satir["bio_bos"]
+
+            print("BASARILI: PostgreSQL vektor sutunlari bos")
+
+            detay = sorgu_detayi(con, sorgu_id, hekim)
+
+            assert [
+                s["goruntu_id"]
+                for s in detay["sonuclar"]
+            ] == kimlikler(sonuclar)
+
+            for eski, yeni in zip(
+                sonuclar, detay["sonuclar"]
+            ):
+
+                assert np.isclose(
+                    eski.rrf_skoru,
+                    yeni["rrf_skoru"]
+                )
+
+                assert eski.clip_sirasi == yeni["clip_sirasi"]
+
+                assert (
+                    eski.biomedclip_sirasi
+                    == yeni["biomedclip_sirasi"]
+                )
+
+            print("BASARILI: Qdrant RRF sonuc kayitlari")
+
+            bilgi = yeniden_arama_bilgisi(
+                con,
+                sorgu_id,
+                hekim,
+                vektor_oku
+            )
+
+            assert bilgi["surum"] == "qdrant"
+            assert bilgi["model"] == "rrf"
+            assert bilgi["rrf_k"] == 30
+            assert bilgi["aday_sayisi"] == 6
+            assert bilgi["gruplu"] == gruplu
+
+            assert np.allclose(
+                bilgi["clip_vektoru"], e0
+            )
+
+            assert np.allclose(
+                bilgi["biomedclip_vektoru"], e1
+            )
+
+            tekrar = yeniden_ara(
+                con,
+                sorgu_id,
+                hekim,
+                {"qdrant": vaka_deposu},
+                vektor_oku
+            )
+
+            assert kimlikler(
+                tekrar["sonuclar"]
+            ) == kimlikler(sonuclar)
+
+            if gruplu:
+
+                lezyonlar = [
+                    s.sonuc.lezyon_id
+                    for s in tekrar["sonuclar"]
+                ]
+
+                assert len(lezyonlar) == len(set(lezyonlar))
+
+            print(
+                "BASARILI: Qdrant RRF yeniden arama",
+                "gruplu=", gruplu
+            )
+
+        def yasak_okuma(*args):
+
+            raise AssertionError(
+                "Yetkisiz Qdrant okuma cagrisi."
+            )
+
+        for rol, kimlik in (
+            ("hekim", diger_hekim),
+            ("hasta", hasta)
+        ):
+
+            oturum(rol, kimlik)
+
+            for sorgu_id in qdrant_ids:
+
+                reddedilmeli(
+                    lambda: yeniden_arama_bilgisi(
+                        con,
+                        sorgu_id,
+                        kimlik,
+                        yasak_okuma
+                    )
+                )
+
+            print("BASARILI: Yetkisiz Qdrant erisimi engellendi", rol)
+
+        oturum("hekim", hekim)
+
+        onceki_pg = len(
+            gecmis_sorgular(con, hekim)
+        )
+
+        onceki_qdrant = sorgu_deposu.say()
+
+        class BozukSorguDeposu:
+
+            def __init__(self):
+                self.sorgu_id = None
+
+            def kaydet(self, sorgu_id, *args, **kwargs):
+
+                self.sorgu_id = sorgu_id
+
+                sorgu_deposu.kaydet(
+                    sorgu_id, *args, **kwargs
+                )
+
+                raise RuntimeError(
+                    "Yapay Qdrant yazma hatasi"
+                )
+
+            def sil(self, sorgu_id):
+
+                sorgu_deposu.sil(sorgu_id)
+
+        bozuk = BozukSorguDeposu()
+
+        try:
+
+            rrf_sorgu_kaydet(
+                baglanti=con,
+                hekim_id=hekim,
+                filtre=filtre,
+                sonuclar=[],
+                yanit_suresi_ms=10,
+                k=4,
+                clip_vektoru=e0,
+                biomedclip_vektoru=e1,
+                surum="qdrant",
+                qdrant_sorgu_deposu=bozuk
+            )
+
+        except RuntimeError as hata:
+
+            assert str(hata) == "Yapay Qdrant yazma hatasi"
+
+        else:
+
+            raise AssertionError(
+                "Qdrant yazma hatasi bekleniyordu."
+            )
+
+        assert bozuk.sorgu_id is not None
+
+        assert len(
+            gecmis_sorgular(con, hekim)
+        ) == onceki_pg
+
+        assert sorgu_deposu.say() == onceki_qdrant
+
+        assert sorgu_deposu.oku(bozuk.sorgu_id) is None
+
+        print("BASARILI: Qdrant hatasinda PostgreSQL rollback")
+        print("BASARILI: Kismen yazilan Qdrant kaydi temizlendi")
+
+        print("TUM QDRANT RRF ENTEGRASYON TESTLERI BASARILI")
+
+    finally:
+
+        istemci.close()
 
 
 def main():
@@ -450,6 +776,19 @@ def main():
                 print(
                     "BASARILI: Yetkisiz RRF erisimi engellendi",
                     rol
+                )
+
+            import sys
+
+            if "--qdrant" in sys.argv:
+
+                qdrant_kontrolu(
+                    con,
+                    oturum,
+                    hekim,
+                    diger_hekim,
+                    hasta,
+                    normal_sonuclar
                 )
 
         finally:

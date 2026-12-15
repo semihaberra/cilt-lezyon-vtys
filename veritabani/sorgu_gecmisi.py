@@ -1,4 +1,4 @@
-﻿import json
+import json
 import time
 
 import numpy as np
@@ -381,49 +381,63 @@ def yeniden_arama_bilgisi(
                         "Gecersiz RRF aday sayisi."
                     )
 
-                if surum != "pgvector":
-                    raise NotImplementedError(
-                        "Qdrant RRF gecmis entegrasyonu hazir degil."
+                if surum == "pgvector":
+
+                    cursor.execute("""
+                        SELECT
+                            sorgu_vektoru::TEXT
+                                AS clip_vektoru,
+                            sorgu_vektoru_biomedclip::TEXT
+                                AS biomedclip_vektoru
+                        FROM sorgu
+                        WHERE sorgu_id = %s
+                          AND hekim_id = %s
+                    """, (
+                        sorgu_id,
+                        hekim_id
+                    ))
+
+                    satir = cursor.fetchone()
+
+                    if (
+                        satir is None
+                        or satir["clip_vektoru"] is None
+                        or satir["biomedclip_vektoru"] is None
+                    ):
+                        raise ValueError(
+                            "RRF sorgu vektorleri eksik."
+                        )
+
+                    clip = json.loads(
+                        satir["clip_vektoru"]
                     )
 
-                cursor.execute("""
-                    SELECT
-                        sorgu_vektoru::TEXT
-                            AS clip_vektoru,
-                        sorgu_vektoru_biomedclip::TEXT
-                            AS biomedclip_vektoru
-                    FROM sorgu
-                    WHERE sorgu_id = %s
-                      AND hekim_id = %s
-                """, (
-                    sorgu_id,
-                    hekim_id
-                ))
+                    biomedclip = json.loads(
+                        satir["biomedclip_vektoru"]
+                    )
 
-                satir = cursor.fetchone()
+                else:
 
-                if (
-                    satir is None
-                    or satir["clip_vektoru"] is None
-                    or satir["biomedclip_vektoru"] is None
-                ):
-                    raise ValueError(
-                        "RRF sorgu vektorleri eksik."
+                    if not callable(qdrant_vektor_oku):
+                        raise ValueError(
+                            "Qdrant vektor okuma fonksiyonu gerekli."
+                        )
+
+                    clip = qdrant_vektor_oku(
+                        sorgu_id,
+                        "clip"
+                    )
+
+                    biomedclip = qdrant_vektor_oku(
+                        sorgu_id,
+                        "biomedclip"
                     )
 
                 bilgi.update({
                     "rrf_k": rrf_k,
                     "aday_sayisi": aday_sayisi,
-                    "clip_vektoru": _vektoru_dogrula(
-                        json.loads(
-                            satir["clip_vektoru"]
-                        )
-                    ),
-                    "biomedclip_vektoru": _vektoru_dogrula(
-                        json.loads(
-                            satir["biomedclip_vektoru"]
-                        )
-                    )
+                    "clip_vektoru": _vektoru_dogrula(clip),
+                    "biomedclip_vektoru": _vektoru_dogrula(biomedclip)
                 })
 
                 return bilgi

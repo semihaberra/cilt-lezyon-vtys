@@ -1,4 +1,4 @@
-﻿import math
+import math
 
 import numpy as np
 
@@ -176,8 +176,32 @@ def rrf_sorgu_kaydet(
     kaynak_goruntu_id: str | None = None,
     rrf_k: int = 60,
     aday_sayisi: int | None = None,
-    gruplu: bool = False
+    gruplu: bool = False,
+    *,
+    surum: str = "pgvector",
+    qdrant_sorgu_deposu=None
 ) -> int:
+
+    if surum not in ("pgvector", "qdrant"):
+        raise ValueError(
+            "Gecersiz veritabani surumu."
+        )
+
+    if surum == "qdrant":
+
+        if not all(
+            callable(getattr(qdrant_sorgu_deposu, ad, None))
+            for ad in ("kaydet", "sil")
+        ):
+            raise ValueError(
+                "Qdrant sorgu deposu gerekli."
+            )
+
+    elif qdrant_sorgu_deposu is not None:
+
+        raise ValueError(
+            "Pgvector icin Qdrant sorgu deposu verilmemeli."
+        )
 
     if type(hekim_id) is not int or hekim_id <= 0:
         raise ValueError(
@@ -245,7 +269,7 @@ def rrf_sorgu_kaydet(
 
     filtreler.update({
         "model": "rrf",
-        "surum": "pgvector",
+        "surum": surum,
         "k": k,
         "rrf_k": rrf_k,
         "aday_sayisi": aday_sayisi,
@@ -260,7 +284,8 @@ def rrf_sorgu_kaydet(
 
     with baglanti.transaction():
 
-        register_vector(baglanti)
+        if surum == "pgvector":
+            register_vector(baglanti)
 
         with baglanti.cursor(
             row_factory=tuple_row
@@ -304,8 +329,8 @@ def rrf_sorgu_kaydet(
                 RETURNING sorgu_id
             """, (
                 sorgu_kaynagi,
-                clip,
-                biomedclip,
+                clip if surum == "pgvector" else None,
+                biomedclip if surum == "pgvector" else None,
                 Jsonb(filtreler),
                 len(sonuclar),
                 yanit_suresi_ms,
@@ -352,5 +377,42 @@ def rrf_sorgu_kaydet(
                         start=1
                     )
                 ])
+
+            if surum == "qdrant":
+
+                try:
+
+                    qdrant_sorgu_deposu.kaydet(
+                        sorgu_id,
+                        {
+                            "clip": clip.tolist(),
+                            "biomedclip": biomedclip.tolist()
+                        },
+                        kullanici_id=hekim_id,
+                        k=k,
+                        model="rrf",
+                        rrf_k=rrf_k,
+                        aday_sayisi=aday_sayisi,
+                        gruplu=gruplu
+                    )
+
+                except Exception:
+
+                    try:
+
+                        qdrant_sorgu_deposu.sil(
+                            sorgu_id
+                        )
+
+                    except Exception:
+
+                        import logging
+
+                        logging.getLogger(__name__).error(
+                            "Qdrant sorgu temizlenemedi. Sorgu ID=%s",
+                            sorgu_id
+                        )
+
+                    raise
 
     return sorgu_id

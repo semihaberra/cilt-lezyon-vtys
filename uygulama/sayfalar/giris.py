@@ -15,3 +15,8 @@ if gonder:
         st.rerun()
     except GirisHatasi as e:
         st.error(str(e))
+
+# FR-65: Google ile giriş. Yalnızca sistemde hesabı olanlar girebilir.
+st.divider()
+st.caption("veya")
+st.button("Google ile giriş yap", on_click=st.login)

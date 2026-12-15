@@ -12,3 +12,8 @@ __pycache__/
 .env
 yedekler/
 *.snapshot
+# Streamlit sırları (Google client secret, cookie secret)
+.streamlit/secrets.toml
+
+# Visual Studio
+.vs/

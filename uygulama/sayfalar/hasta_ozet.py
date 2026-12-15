@@ -1,5 +1,7 @@
 """Hasta ozet ekrani (FR-59, NFR-28): hasta yalnizca hekim notunu ve kontrol onerisini gorur.
 Her paylasimin goruntulendigi oturum basina bir kez kaydedilir (FR-67)."""
+import logging
+
 import streamlit as st
 
 from kimlik import rol_gerekli
@@ -7,6 +9,7 @@ from sahte_oturum import uygulama_baglantisi
 from sahte_paylasim import PaylasimHatasi, hasta_paylasimlari, paylasim_goruntulendi
 
 rol_gerekli("hasta")
+gunluk = logging.getLogger("dermasearch")
 hasta = st.session_state["kullanici"]
 
 st.title("Paylaşılan sonuçlar")
@@ -38,4 +41,6 @@ for p in liste:
                 paylasim_goruntulendi(baglanti, p["paylasim_id"])
             kaydedilenler.add(p["paylasim_id"])
         except PaylasimHatasi:
-            pass    # kayit yazilamazsa hasta yine sonucunu gorebilsin; bir sonraki acilista denenir
+            # Hasta sonucunu yine gorebilsin; bir sonraki acilista yeniden denenir. Gunluge yalnizca
+            # islem adi ve kimlik yazilir, ham hata ayrintisi ya da kisisel veri yazilmaz.
+            gunluk.warning("paylasim_goruntuleme kaydi yazilamadi (paylasim_id=%s)", p["paylasim_id"])

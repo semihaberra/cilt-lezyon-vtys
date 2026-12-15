@@ -4,8 +4,8 @@ import pandas as pd
 import streamlit as st
 
 from kimlik import rol_gerekli
-from sahte_depo import VERI
-from sahte_sorgu import gecmis_sorgular, sorgu_detayi
+from sahte_depo import SahteDepo, VERI
+from sahte_sorgu import gecmis_sorgular, sorgu_detayi, sorgu_kaydet, yeniden_ara
 from bilesenler import (MODEL_ADLARI, SIRALAMALAR, filtre_ozeti, sirala, kotu_huylu_ozeti,
                         sonuc_karti, ilgi_kutusu, ilgi_hatasi_goster, geri_bildirim_formu,
                         sonuc_tablosu, disa_aktar)
@@ -13,7 +13,16 @@ from bilesenler import (MODEL_ADLARI, SIRALAMALAR, filtre_ozeti, sirala, kotu_hu
 rol_gerekli("hekim")
 hekim = st.session_state["kullanici"]
 
+
+@st.cache_resource
+def depolar_getir():
+    # ileride: {"pgvector": OturumluPgvectorDeposu(...), "qdrant": QdrantDeposu(salt_okuma=True)}
+    depo = SahteDepo()
+    return {"pgvector": depo, "qdrant": depo}
+
 st.title("Geçmiş aramalar")
+if "yeniden_arama_mesaji" in st.session_state:
+    st.success(st.session_state.pop("yeniden_arama_mesaji"))
 
 try:
     kayitlar = gecmis_sorgular(None, hekim["id"], limit=100)
@@ -49,7 +58,25 @@ except (ValueError, PermissionError):
     st.stop()
 
 st.subheader(f"Sorgu #{sorgu_id}")
-st.caption(filtre_ozeti(detay["sorgu"]["filtreler"]))
+st.caption(f"{filtre_ozeti(detay['sorgu']['filtreler'])} · veritabanı: "
+           f"{detay['sorgu']['filtreler'].get('surum', 'pgvector')}")
+
+# Yeniden arama: kayitli model, filtreler ve kayitli veritabani surumuyle; yeni kayit olusturur
+if st.button("Bu aramayı yeniden çalıştır"):
+    try:
+        sonuc = yeniden_ara(None, sorgu_id, hekim["id"], depolar_getir())
+        yeni_id = sorgu_kaydet(None, hekim["id"], sonuc["model"], sonuc["filtre"], sonuc["sonuclar"],
+                               sonuc["yanit_suresi_ms"], sonuc["k"],
+                               kaynak_goruntu_id=sonuc["kaynak_goruntu_id"],
+                               surum=sonuc["surum"], gruplu=sonuc["gruplu"])
+    except (ValueError, PermissionError):
+        st.error("Arama yeniden çalıştırılamadı. Lütfen tekrar deneyin.")
+    else:
+        st.session_state["yeniden_arama_mesaji"] = (
+            f"Sorgu #{sorgu_id} yeniden çalıştırıldı ve #{yeni_id} olarak kaydedildi "
+            f"({len(sonuc['sonuclar'])} sonuç, veritabanı: {sonuc['surum']}). "
+            "Tablonun en üstünde; görmek için satırına tıklayın.")
+        st.rerun()
 st.warning("Bu sistem teşhis koymaz, karar destek amaçlıdır.")
 ilgi_hatasi_goster()
 

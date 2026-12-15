@@ -19,6 +19,8 @@ KONTROL_ONERILERI = [
 ]
 
 st.title("Paylaşımlar")
+st.caption(":orange[E-posta gönderimi şu an simülasyondur: hastaya bildirim ve davet e-postası "
+           "gerçekten gönderilmiyor. Gerçek e-posta entegrasyonu tamamlanınca gönderilecek.]")
 
 # --- Yeni paylasim ---
 st.subheader("Sonucu hastayla paylaş")
@@ -48,8 +50,9 @@ else:
                                  hekim_notu=notu.strip() or None,
                                  kontrol_onerisi=kontrol,
                                  hasta_ad_soyad=ad.strip() or None)
-            st.success("Sonuç paylaşıldı. Hastaya bildirim e-postası gönderilecek; "
-                       "kayıtlı hesabı yoksa şifre belirleme daveti gider.")
+            st.success("Sonuç paylaşıldı. Hastaya bildirim e-postası gidecek; kayıtlı hesabı yoksa "
+                       "şifre belirleme daveti gidecek. (Şu an simülasyon: e-posta gerçekten "
+                       "gönderilmedi.)")
         except PaylasimHatasi as e:
             st.error(str(e))
 

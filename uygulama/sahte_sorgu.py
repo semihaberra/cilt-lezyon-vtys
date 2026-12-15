@@ -6,7 +6,8 @@ acilan baglantidir; burada kullanilmaz, ekranlar None gonderir.
 Veritabani baglaninca ekranlardaki import satiri degisecek, ekranlar ayni kalacak."""
 import itertools
 import math
-from dataclasses import asdict
+from dataclasses import asdict, fields
+import time
 from datetime import datetime
 
 import streamlit as st
@@ -117,3 +118,26 @@ def sorgu_detayi(baglanti, sorgu_id, hekim_id):
     return {"sorgu": dict(s["sorgu"]),
             "sonuclar": [dict(r) for r in s["sonuclar"]],
             "geri_bildirim": dict(gb) if gb else None}
+
+
+def yeniden_ara(baglanti, sorgu_id, hekim_id, depolar, qdrant_vektor_oku=None):
+    """sorgu_gecmisi.yeniden_ara karsiligi: eski sorgunun kayitli modeli, k'si, filtreleri ve
+    VERITABANI SURUMUYLE (o anki ayarla degil) aramayi yeniden calistirir. Yeni sonuclari
+    kaydetmez; kaydi ekran sorgu_kaydet ile yapar. Gercekte kayitli sorgu vektoru kullanilir."""
+    s = _sorgu_kontrol(sorgu_id, hekim_id)
+    f = s["sorgu"]["filtreler"]
+    for alan in ("model", "k", "surum", "gruplu"):
+        if alan not in f:
+            raise ValueError("Sorgunun kayitli bilgisi eksik.")
+    depo = depolar.get(f["surum"])
+    if depo is None:
+        raise ValueError("Gerekli vaka deposu bulunamadi.")
+    from sahte_depo import Filtre
+    alanlar = {a.name for a in fields(Filtre)}
+    filtre = Filtre(**{ad: deger for ad, deger in f.items() if ad in alanlar})
+    t0 = time.perf_counter()
+    sonuclar = depo.ara(None, f["model"], f["k"], filtre)
+    return {"eski_sorgu_id": sorgu_id, "hekim_id": hekim_id, "model": f["model"], "k": f["k"],
+            "surum": f["surum"], "gruplu": f["gruplu"], "filtre": filtre, "vektor": None,
+            "kaynak_goruntu_id": s["sorgu"]["kaynak_goruntu_id"], "sonuclar": sonuclar,
+            "yanit_suresi_ms": (time.perf_counter() - t0) * 1000}

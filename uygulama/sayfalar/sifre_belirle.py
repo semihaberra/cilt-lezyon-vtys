@@ -4,7 +4,7 @@ import bcrypt
 import streamlit as st
 
 from kvkk_metni import ACIK_RIZA, AYDINLATMA_METNI
-from sahte_davet import davet_kabul
+from sahte_davet import DavetHatasi, davet_kabul
 
 EN_AZ_SIFRE = 8
 
@@ -43,9 +43,15 @@ if gonder:
         st.error("Devam etmek için aydınlatma metnini okuyup açık rıza kutusunu işaretlemelisiniz.")
     else:
         ozet = bcrypt.hashpw(sifre.encode(), bcrypt.gensalt()).decode()
-        if davet_kabul(anahtar, ozet) is None:
-            st.error("Bu bağlantı geçersiz, daha önce kullanılmış ya da süresi dolmuş. "
-                     "Hekiminizden sonucu sizinle yeniden paylaşmasını isteyin.")
+        # davet_kabul yalnizca form gonderilince cagrilir; sayfa acilinca degil
+        try:
+            kullanici_id = davet_kabul(anahtar, ozet, riza)
+        except DavetHatasi as e:
+            st.error(str(e))
         else:
-            st.session_state["davet_tamam"] = True
-            st.rerun()
+            if kullanici_id is None:
+                st.error("Bu bağlantı geçersiz, daha önce kullanılmış ya da süresi dolmuş. "
+                         "Hekiminizden sonucu sizinle yeniden paylaşmasını isteyin.")
+            else:
+                st.session_state["davet_tamam"] = True
+                st.rerun()

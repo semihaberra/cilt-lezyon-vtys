@@ -37,6 +37,8 @@ def ilgi_kutusu(sorgu_id, hekim_id, goruntu_id, mevcut=None):
         try:
             sonuc_ilgisi_guncelle(None, sorgu_id, hekim_id, goruntu_id, st.session_state[anahtar])
         except (ValueError, PermissionError):
+            # Kaydedilemedi: kutu ekranda yanlis durumu gostermesin, onceki degerine doner
+            st.session_state[anahtar] = not st.session_state[anahtar]
             st.session_state["ilgi_hatasi"] = True
 
     if anahtar not in st.session_state:

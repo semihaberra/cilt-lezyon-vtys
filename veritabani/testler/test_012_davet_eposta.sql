@@ -241,7 +241,8 @@ $$;
 
 -- ---------------------------------------------------------------------
 -- TEST 8: Sahte geçici "kullanici" tablosu fonksiyonu kandıramaz;
---         doğru anahtarla hesap etkinleşir, KVKK onayı ve denetim kaydı yazılır.
+--         doğru anahtarla hesap etkinleşir; KVKK onayı hem kullanıcıya hem
+--         denetim kaydına (015 ile aynı biçimde) yazılır.
 -- ---------------------------------------------------------------------
 DO $$
 DECLARE
@@ -297,10 +298,21 @@ BEGIN
           AND ilgili_kayit_id = '9101'
           AND kullanici_id = 9101
     ) THEN
-        RAISE EXCEPTION 'TEST 8 BASARISIZ: denetim kaydi yazilmadi';
+        RAISE EXCEPTION 'TEST 8 BASARISIZ: davet_kabul denetim kaydi yazilmadi';
     END IF;
 
-    RAISE NOTICE 'TEST 8 gecti: sahte tablo kandiramadi; hesap etkinlesti, KVKK onayi ve denetim kaydi yazildi';
+    IF NOT EXISTS (
+        SELECT 1 FROM public.denetim_kaydi
+        WHERE islem_turu = 'kvkk_onayi'
+          AND tablo_adi = 'kullanici'
+          AND ilgili_kayit_id = '9101'
+          AND kullanici_id = 9101
+          AND yeni_deger = jsonb_build_object('onaylandi', TRUE)
+    ) THEN
+        RAISE EXCEPTION 'TEST 8 BASARISIZ: kvkk_onayi denetim kaydi 015 bicimiyle yazilmadi';
+    END IF;
+
+    RAISE NOTICE 'TEST 8 gecti: sahte tablo kandiramadi; hesap etkinlesti, KVKK onayi ve iki denetim kaydi yazildi';
 END
 $$;
 

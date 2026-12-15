@@ -2,8 +2,10 @@
 -- FR-58, FR-63, NFR-28, NFR-30, NFR-31
 --
 -- A) davet_kabul: Davetle açılmış hasta hesabının şifresini belirler ve
---    KVKK onayını kaydeder. Şifre belirleme sayfası tarafından, giriş
---    yapılmadan çağrılır.
+--    KVKK onayını aynı işlemde kaydeder. Şifre belirleme sayfası
+--    tarafından, giriş yapılmadan çağrılır. KVKK onayı denetim kaydına
+--    015'teki kvkk_onayla() ile aynı biçimde ('kvkk_onayi') yazılır;
+--    böylece tüm onaylar tek sorguyla listelenebilir.
 -- B) E-posta göndericisi için üç dar fonksiyon ve ayrı bir giriş rolü.
 --    Göndericinin hiçbir tabloya doğrudan erişimi yoktur.
 --
@@ -11,7 +13,7 @@
 -- ile ayrı bağlantıdan yazılır: aynı işlemde yazılsaydı işlem geri
 -- alındığında hata kaydı da silinirdi.
 --
--- Önce 001–009 uygulanmış olmalıdır. 010–011'e bağımlı değildir.
+-- Önce 001–009 uygulanmış olmalıdır. 010–011 ve 013–016'ya bağımlı değildir.
 -- eposta_gonderici rolünün şifresi bu dosyada YOKTUR; kurulumdan sonra
 -- yönetici elle verir (ALTER ROLE eposta_gonderici PASSWORD '...').
 -- Sorumlu: Berra
@@ -27,7 +29,7 @@ WHERE davet_token_ozeti IS NOT NULL;
 
 -- ---------------------------------------------------------------------
 -- 1) Roller
---    Her fonksiyon grubunun ayrı sahibi var (007 ve 008 ile aynı desen):
+--    Her fonksiyon grubunun ayrı sahibi var (007, 008 ve 015 ile aynı desen):
 --    davet_kabul dışarıdan, giriş yapılmadan çağrıldığı için en açıkta
 --    olan fonksiyon; yetkileri göndericinin yetkileriyle karışmasın.
 -- ---------------------------------------------------------------------
@@ -60,7 +62,7 @@ $$;
 GRANT USAGE ON SCHEMA public
 TO davet_fonksiyon_sahibi, eposta_gonderim_sahibi, eposta_gonderici;
 
--- Veritabanı adı sabit yazılmaz (011 ile aynı yöntem)
+-- Veritabanı adı sabit yazılmaz (011 ve 015 ile aynı yöntem)
 DO $$
 BEGIN
     EXECUTE format(
@@ -147,6 +149,8 @@ TO eposta_gonderim_sahibi;
 -- Kontrol ve güncelleme TEK bir UPDATE ile yapılır: aynı bağlantıya iki
 -- kez tıklanırsa ilk istek anahtarı siler, ikincisi satır bulamaz.
 -- "Önce kontrol et, sonra yaz" iki adım olsaydı ikisi birden geçebilirdi.
+-- Şifre, KVKK onay zamanı ve iki denetim kaydı aynı işlemdedir:
+-- ya hepsi yazılır ya hiçbiri.
 CREATE OR REPLACE FUNCTION public.davet_kabul(
     p_token TEXT,
     p_sifre_ozeti TEXT,
@@ -167,7 +171,7 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
-    -- 007'deki kullanici_olustur ile aynı bcrypt denetimi
+    -- 007'deki kullanici_olustur ve 015'teki sifre_degistir ile aynı bcrypt denetimi
     IF p_sifre_ozeti IS NULL
        OR p_sifre_ozeti !~
           '^[$]2[aby][$](0[4-9]|[12][0-9]|3[01])[$][./A-Za-z0-9]{53}$'
@@ -197,7 +201,11 @@ BEGIN
         RETURN NULL;
     END IF;
 
-    -- KVKK'da açık rızanın ne zaman verildiği ispatlanabilmeli
+    -- İki denetim kaydı:
+    --   davet_kabul: hesabın davetle etkinleştiği
+    --   kvkk_onayi : 015'teki kvkk_onayla() ile birebir aynı biçim; KVKK'da
+    --                açık rızanın ne zaman verildiği ispatlanabilmeli ve
+    --                tüm onaylar tek bir islem_turu ile listelenebilmeli
     INSERT INTO public.denetim_kaydi (
         islem_turu,
         tablo_adi,
@@ -206,14 +214,23 @@ BEGIN
         zaman,
         kullanici_id
     )
-    VALUES (
-        'davet_kabul',
-        'kullanici',
-        v_kullanici_id::TEXT,
-        jsonb_build_object('kvkk_onay', TRUE),
-        CURRENT_TIMESTAMP,
-        v_kullanici_id
-    );
+    VALUES
+        (
+            'davet_kabul',
+            'kullanici',
+            v_kullanici_id::TEXT,
+            jsonb_build_object('sifre_belirlendi', TRUE),
+            CURRENT_TIMESTAMP,
+            v_kullanici_id
+        ),
+        (
+            'kvkk_onayi',
+            'kullanici',
+            v_kullanici_id::TEXT,
+            jsonb_build_object('onaylandi', TRUE),
+            CURRENT_TIMESTAMP,
+            v_kullanici_id
+        );
 
     RETURN v_kullanici_id;
 END

@@ -10,3 +10,5 @@ __pycache__/
 
 # Gizli bilgiler (şifreler, erişim anahtarları)
 .env
+yedekler/
+*.snapshot

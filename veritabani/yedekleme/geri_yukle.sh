@@ -5,7 +5,11 @@
 # Ne yapar:
 #   1. Yedek dosyalarının SHA-256 özetlerini denetler (bozulma/değişiklik).
 #   2. Hedef sunucunun hazır olmasını bekler; sürümü ve pgvector'ü denetler.
-#      Aynı adda veritabanı varsa DURUR, üzerine yazmaz.
+#      Hedef sunucu TEMİZ olmalıdır: postgres dışında rol, sistem veritabanları
+#      dışında veritabanı bulunmamalıdır. Rol dosyası sunucunun tamamına
+#      uygulandığı için, başka işlerin kullandığı aynı adlı rollerin ayarları
+#      ve şifreleri değişebilir. Bu yüzden geri yükleme, yalnızca bu iş için
+#      ayrılmış bir sunucuya yapılır.
 #   3. Rolleri yükler: eksik olanları oluşturur, ayarlarını ve üyeliklerini
 #      kurar. Tablo ve fonksiyon sahipleri bu rollere bağlı olduğu için
 #      roller veritabanından ÖNCE gelmelidir.
@@ -20,6 +24,9 @@
 # Kullanım (proje kök klasöründen):
 #   bash veritabani/yedekleme/geri_yukle.sh <yedek_klasoru> [konteyner]
 #   Varsayılan konteyner: vtys-test
+#
+# Temiz sunucu denetimini bilinçli olarak kapatmak için (önerilmez):
+#   TEMIZ_SUNUCU_DENETIMI=kapali bash veritabani/yedekleme/geri_yukle.sh ...
 # =====================================================================
 set -euo pipefail
 
@@ -83,6 +90,23 @@ HEDEF_ANA_SURUM="$(psql_calistir -d postgres -c "SHOW server_version" | sed 's/^
 
 if [ "$(psql_calistir -d postgres -c "SELECT count(*) FROM pg_database WHERE datname = '$VERITABANI'")" != "0" ]; then
     hata "'$KONTEYNER' içinde '$VERITABANI' veritabanı zaten var; üzerine yazılmaz. Gerçekten silmek istiyorsanız önce: docker exec $KONTEYNER psql -U postgres -c \"DROP DATABASE $VERITABANI;\""
+fi
+
+# Temiz sunucu denetimi: başka veritabanı ya da başka rol olmamalı
+DIGER_VERITABANLARI="$(psql_calistir -d postgres -c "SELECT coalesce(string_agg(datname, ', ' ORDER BY datname), '') FROM pg_database WHERE datname NOT IN ('postgres', 'template0', 'template1')")"
+DIGER_ROLLER="$(psql_calistir -d postgres -c "SELECT coalesce(string_agg(rolname, ', ' ORDER BY rolname), '') FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user")"
+
+if [ -n "$DIGER_VERITABANLARI" ] || [ -n "$DIGER_ROLLER" ]; then
+    if [ "${TEMIZ_SUNUCU_DENETIMI:-acik}" = "kapali" ]; then
+        echo "UYARI: Hedef sunucu temiz değil, denetim bilinçli olarak kapatıldı." >&2
+        [ -n "$DIGER_VERITABANLARI" ] && echo "       Diğer veritabanları: $DIGER_VERITABANLARI" >&2
+        [ -n "$DIGER_ROLLER" ] && echo "       Mevcut roller (ayarları değişebilir): $DIGER_ROLLER" >&2
+    else
+        echo "Hedef sunucu temiz değil:" >&2
+        [ -n "$DIGER_VERITABANLARI" ] && echo "  Diğer veritabanları: $DIGER_VERITABANLARI" >&2
+        [ -n "$DIGER_ROLLER" ] && echo "  Mevcut roller: $DIGER_ROLLER" >&2
+        hata "Rol dosyası sunucunun tamamına uygulanır; mevcut rollerin ayarları ve şifreleri değişebilir. Geri yüklemeyi yalnızca bu iş için açılmış yeni bir konteynere yapın (BENIOKU.md)."
+    fi
 fi
 
 # --- 3. Roller -------------------------------------------------------

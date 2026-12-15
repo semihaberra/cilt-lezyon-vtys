@@ -17,9 +17,17 @@
 #   bash veritabani/yedekleme/yedekle.sh [konteyner] [veritabani]
 #   Varsayılan: konteyner = vtys-test, veritabani = vtys
 #
-# Çıktı: veri/yedekler/<veritabani>_<YYYYMMDD_HHMMSS>/
-#   veri/ klasörü .gitignore'dadır: yedekler kişisel sağlık verisi içerir,
-#   depoya girmemelidir.
+# Yedeklerin yazılacağı klasör:
+#   YEDEK_KLASORU ortam değişkeniyle seçilir; verilmezse <proje>/veri/yedekler.
+#   Yedekler kişisel sağlık verisi içerir. .gitignore yedeklerin depoya
+#   girmesini engeller, ama proje klasörü OneDrive, Dropbox gibi bir bulut
+#   eşitleme klasöründeyse buluta yüklenmelerini ENGELLEMEZ. Bu durumda
+#   eşitlenmeyen bir klasör verin, örneğin:
+#     YEDEK_KLASORU="$HOME/vtys_yedekler" bash veritabani/yedekleme/yedekle.sh
+#
+# Her yedek <YEDEK_KLASORU>/<veritabani>_<YYYYMMDD_HHMMSS>[_N]/ altına yazılır.
+# Klasör tek adımda (mkdir) oluşturulur; aynı saniyede başlayan iki yedek
+# aynı klasörü alamaz, ikincisi _2 ekiyle ayrı bir klasöre yazılır.
 # =====================================================================
 set -euo pipefail
 
@@ -33,7 +41,6 @@ VERITABANI="${2:-vtys}"
 BETIK_KLASORU="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJE_KLASORU="$(cd "$BETIK_KLASORU/../.." && pwd)"
 ZAMAN="$(date +%Y%m%d_%H%M%S)"
-HEDEF="$PROJE_KLASORU/veri/yedekler/${VERITABANI}_${ZAMAN}"
 
 hata() {
     echo "HATA: $*" >&2
@@ -59,9 +66,32 @@ docker exec "$KONTEYNER" pg_isready -U postgres -q \
     || hata "'$KONTEYNER' içinde '$VERITABANI' veritabanı yok."
 
 # --- Yedek klasörü ---------------------------------------------------
-# Oluşturulan dosyalar yalnızca sahibine açık olsun (kişisel veri).
+# Oluşturulan klasör ve dosyalar yalnızca sahibine açık olsun (kişisel veri).
 umask 077
-mkdir -p "$HEDEF"
+
+YEDEK_KOKU="${YEDEK_KLASORU:-$PROJE_KLASORU/veri/yedekler}"
+mkdir -p "$YEDEK_KOKU" || hata "Yedek klasörü oluşturulamadı: $YEDEK_KOKU"
+YEDEK_KOKU="$(cd "$YEDEK_KOKU" && pwd)"
+
+# Bulut eşitleme klasörü uyarısı (durdurmaz; kararı kullanıcıya bırakır)
+case "${YEDEK_KOKU,,}" in
+    *onedrive*|*dropbox*|*"google drive"*|*googledrive*|*icloud*)
+        echo "UYARI: Yedek klasörü bir bulut eşitleme klasöründe görünüyor:" >&2
+        echo "       $YEDEK_KOKU" >&2
+        echo "       Yedekler kişisel sağlık verisi içerir ve buluta yüklenebilir." >&2
+        echo "       Eşitlenmeyen bir klasör için YEDEK_KLASORU değişkenini kullanın." >&2
+        ;;
+esac
+
+# Benzersiz klasör: mkdir tek adımda ya oluşturur ya da "zaten var" der.
+# İki yedek aynı saniyede başlasa bile biri klasörü alır, diğeri _2'yi dener.
+HEDEF="$YEDEK_KOKU/${VERITABANI}_${ZAMAN}"
+ek=1
+until mkdir "$HEDEF" 2>/dev/null; do
+    ek=$((ek + 1))
+    [ "$ek" -le 100 ] || hata "Benzersiz yedek klasörü oluşturulamadı: $YEDEK_KOKU"
+    HEDEF="$YEDEK_KOKU/${VERITABANI}_${ZAMAN}_${ek}"
+done
 
 # Herhangi bir adım başarısız olursa yarım kalan yedek bırakılmaz:
 # yarım bir yedek, sonradan sağlam sanılabilir.

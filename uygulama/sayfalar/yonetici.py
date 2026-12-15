@@ -1,13 +1,15 @@
 """Yonetici ekrani: veri seti ozeti (FR-56), kullanici yonetimi (FR-14, FR-19),
-model karsilastirma (FR-46, FR-47) ve veritabani kiyaslama sonuclari (FR-71)."""
+model karsilastirma (FR-46, FR-47), veritabani kiyaslama sonuclari (FR-71) ve
+aramalarda kullanilacak vektor veritabaninin secimi (FR-69)."""
 from pathlib import Path
 
-import bcrypt
 import pandas as pd
 import streamlit as st
 
 from kimlik import rol_gerekli
 from sahte_oturum import uygulama_baglantisi
+from sahte_ayar import AyarHatasi, vektor_veritabani_degistir, vektor_veritabani_oku
+from sifre_kontrol import EN_AZ_SIFRE, SifreHatasi, sifre_kural_hatasi, sifre_ozetle
 from sahte_kullanici import (KullaniciHatasi, kullanici_olustur, kullanici_durum_degistir,
                              kullanicilari_listele)
 
@@ -19,11 +21,12 @@ VERI = KOK / "veri"
 SONUCLAR = KOK / "kiyaslama" / "sonuclar"
 VERI_SETLERI = {"isic2020": "ISIC 2020", "ham10000": "HAM10000"}
 ROLLER = {"hekim": "Hekim", "hasta": "Hasta", "yonetici": "Yönetici"}
-EN_AZ_SIFRE = 8
+SURUM_ADLARI = {"pgvector": "PostgreSQL + pgvector", "qdrant": "Qdrant"}
 
 st.title("Yönetim")
-ozet_sekme, kullanici_sekme, model_sekme, vt_sekme = st.tabs(
-    ["Veri seti özeti", "Kullanıcılar", "Model karşılaştırma", "Veritabanı kıyaslama"])
+ozet_sekme, kullanici_sekme, model_sekme, vt_sekme, ayar_sekme = st.tabs(
+    ["Veri seti özeti", "Kullanıcılar", "Model karşılaştırma", "Veritabanı kıyaslama",
+     "Arama veritabanı"])
 
 
 # ---------------------------------------------------------------- Veri seti ozeti (FR-56)
@@ -70,17 +73,7 @@ with ozet_sekme:
 
 
 # ---------------------------------------------------------------- Kullanicilar (FR-14, FR-19)
-with kullanici_sekme:
-    if st.session_state.pop("kullanici_mesaji", None) is not None:
-        st.success(st.session_state.pop("kullanici_mesaj_metni"))
-
-    try:
-        with uygulama_baglantisi(yonetici["id"], "yonetici") as baglanti:
-            kullanicilar = kullanicilari_listele(baglanti)
-    except KullaniciHatasi as e:
-        st.error(str(e))
-        st.stop()
-
+def kullanici_bolumu(kullanicilar):
     st.subheader("Hesaplar")
     st.dataframe(pd.DataFrame([{
         "Ad soyad": k["ad_soyad"],
@@ -94,31 +87,34 @@ with kullanici_sekme:
 
     with sol:
         st.subheader("Yeni hesap aç")
-        with st.form("yeni_hesap", clear_on_submit=False):
+        # Basarili kayittan sonra form numarasi artar, alanlar (sifre dahil) bos gelir
+        form_no = st.session_state.setdefault("yeni_hesap_no", 0)
+        with st.form(f"yeni_hesap_{form_no}", clear_on_submit=False):
             ad = st.text_input("Ad soyad")
             eposta = st.text_input("E-posta")
             rol = st.radio("Rol", ["hekim", "yonetici"], format_func=ROLLER.get, horizontal=True)
             sifre = st.text_input("Geçici şifre", type="password",
-                                  help=f"En az {EN_AZ_SIFRE} karakter. Kullanıcıya güvenli bir yoldan iletin.")
+                                  help=f"En az {EN_AZ_SIFRE} karakter, en fazla 72 bayt. Kullanıcıya güvenli bir yoldan iletin.")
             sifre2 = st.text_input("Geçici şifre (tekrar)", type="password")
             ac = st.form_submit_button("Hesabı aç", type="primary")
         if ac:
-            if len(sifre) < EN_AZ_SIFRE:
-                st.error(f"Şifre en az {EN_AZ_SIFRE} karakter olmalı.")
+            if hata := sifre_kural_hatasi(sifre):
+                st.error(hata)
             elif sifre != sifre2:
                 st.error("Şifreler aynı değil.")
             else:
                 # Sifre uygulamada bcrypt ile ozetlenir; veritabanina yalnizca ozet gider (NFR-06)
-                ozet = bcrypt.hashpw(sifre.encode(), bcrypt.gensalt()).decode()
                 try:
+                    ozet = sifre_ozetle(sifre)
                     with uygulama_baglantisi(yonetici["id"], "yonetici") as baglanti:
                         kullanici_olustur(baglanti, ad, eposta, ozet, rol)
-                except KullaniciHatasi as e:
+                except (SifreHatasi, KullaniciHatasi) as e:
                     st.error(str(e))
                 else:
                     st.session_state["kullanici_mesaji"] = True
                     st.session_state["kullanici_mesaj_metni"] = (
                         f"{ROLLER[rol]} hesabı açıldı: {eposta.strip().lower()}")
+                    st.session_state["yeni_hesap_no"] = form_no + 1
                     st.rerun()
 
     with sag:
@@ -148,6 +144,18 @@ with kullanici_sekme:
                     st.rerun()
 
 
+with kullanici_sekme:
+    if st.session_state.pop("kullanici_mesaji", None) is not None:
+        st.success(st.session_state.pop("kullanici_mesaj_metni"))
+    try:
+        with uygulama_baglantisi(yonetici["id"], "yonetici") as baglanti:
+            kullanicilar = kullanicilari_listele(baglanti)
+    except KullaniciHatasi as e:
+        st.error(str(e))    # st.stop() kullanilmaz: diger sekmeleri de durdururdu
+    else:
+        kullanici_bolumu(kullanicilar)
+
+
 # ---------------------------------------------------------------- Model karsilastirma (FR-46, FR-47)
 with model_sekme:
     yol = SONUCLAR / "model_karsilastirma.csv"
@@ -174,7 +182,8 @@ with model_sekme:
         m3.metric("CLIP · ilk sonuç", yuzde(genel["clip_ilk1"]))
         m4.metric("BiomedCLIP · ilk sonuç", yuzde(genel["biomedclip_ilk1"]),
                   delta=puan(genel["biomedclip_ilk1"] - genel["clip_ilk1"]))
-        st.caption(f"{int(genel['sorgu_sayisi'])} sorgu · şans düzeyi ortalaması {yuzde(genel['sans_duzeyi'])}")
+        st.caption(f"Genel: seçilen {int(genel['sorgu_sayisi'])} sorgunun ortalaması · "
+                   f"şans düzeyi yaklaşık {yuzde(genel['sans_duzeyi'])}")
 
         st.subheader("Teşhis sınıfına göre ilk 10 sonuçta doğru teşhis oranı (%)")
         yeterli = siniflar[siniflar["sorgu_sayisi"] >= 5]
@@ -191,10 +200,11 @@ with model_sekme:
 
         with st.expander("Sonuçları yorumlarken"):
             st.markdown(
-                "- Her teşhisten eşit sayıda (en fazla 50) sorgu alındığı için **Genel** satırı gerçek "
-                "veri dağılımını değil, sınıfların ortalamasını yansıtır.\n"
-                "- **Şans düzeyi:** rastgele 10 vaka seçilseydi beklenen doğru oran. Nevüs verinin "
-                "çoğunluğu olduğu için şans düzeyi yüksektir.\n"
+                "- **Genel** satırı seçilen bütün sorguların ortalamasıdır; sınıfların eşit ağırlıklı "
+                "ortalaması değildir. Her teşhisten en fazla 50 sorgu alındığı için az görüntülü "
+                "sınıflar, gerçek veri dağılımındaki paylarından daha fazla temsil edilir.\n"
+                "- **Şans düzeyi** yaklaşık bir referanstır: rastgele 10 vaka seçilseydi beklenecek "
+                "doğru oran. Nevüs verinin çoğunluğu olduğu için şans düzeyi yüksektir.\n"
                 "- Sorgu sayısı 5'ten az olan sınıflar grafikte gösterilmez. Atipik melanositik "
                 "proliferasyon, sütlü kahve lekesi ve solar lentigoda %0 çıkması modelin hatası "
                 "değildir: aynı lezyon ve aynı hasta dışarıda tutulunca bulunabilecek başka vaka kalmaz.\n"
@@ -214,3 +224,33 @@ with vt_sekme:
             st.dataframe(pd.read_csv(dosya, sep=None, engine="python"), hide_index=True, width="stretch")
         except (pd.errors.ParserError, UnicodeDecodeError):
             st.warning(f"{dosya.name} okunamadı.")
+
+
+# ---------------------------------------------------------------- Arama veritabani (FR-69)
+with ayar_sekme:
+    st.subheader("Aramalarda kullanılacak vektör veritabanı")
+    st.markdown("Seçim bütün hekimler için geçerlidir ve bir sonraki aramadan itibaren uygulanır. "
+                "Her arama hangi veritabanında yapıldıysa o bilgiyle kaydedilir. İki veritabanı "
+                "aynı vektörleri tutar; hız ve kaynak kullanımı farkı için "
+                "\"Veritabanı kıyaslama\" sekmesine bakın.")
+    if (mesaj := st.session_state.pop("ayar_mesaji", None)) is not None:
+        st.success(mesaj)
+    try:
+        with uygulama_baglantisi(yonetici["id"], "yonetici") as baglanti:
+            mevcut = vektor_veritabani_oku(baglanti)
+    except AyarHatasi as e:
+        st.error(str(e))
+    else:
+        st.caption(f"Şu an kullanılan: **{SURUM_ADLARI[mevcut]}**")
+        secim = st.radio("Veritabanı", list(SURUM_ADLARI), index=list(SURUM_ADLARI).index(mevcut),
+                         format_func=SURUM_ADLARI.get, horizontal=True, key="ayar_surum")
+        if st.button("Kaydet", disabled=secim == mevcut, key="ayar_kaydet"):
+            try:
+                with uygulama_baglantisi(yonetici["id"], "yonetici") as baglanti:
+                    vektor_veritabani_degistir(baglanti, secim)
+            except AyarHatasi as e:
+                st.error(str(e))
+            else:
+                st.session_state["ayar_mesaji"] = (f"Aramalar artık {SURUM_ADLARI[secim]} "
+                                                   "ile yapılacak.")
+                st.rerun()

@@ -6,6 +6,8 @@ import json
 from kimlik import rol_gerekli
 from sahte_depo import SahteDepo, Filtre, VERI
 from sahte_sorgu import sorgu_kaydet, sorgu_detayi
+from sahte_ayar import AyarHatasi, vektor_veritabani_oku
+from sahte_oturum import uygulama_baglantisi
 from bilesenler import (SIRALAMALAR, sirala, kotu_huylu_ozeti, sonuc_karti, ilgi_kutusu,
                         ilgi_hatasi_goster, geri_bildirim_formu, sonuc_tablosu, disa_aktar)
 from goruntu_isleme.kalite import denetle, GoruntuHatasi
@@ -126,6 +128,13 @@ if img is not None:
              width=220)
 
     if st.button("Ara", type="primary"):
+        # FR-69: yoneticinin sectigi veritabani her aramada yeniden okunur
+        try:
+            with uygulama_baglantisi(hekim["id"], "hekim") as baglanti:
+                surum = vektor_veritabani_oku(baglanti)
+        except AyarHatasi as e:
+            st.error(str(e))
+            st.stop()
         filtre = Filtre(
             yas_min=yas[0] if yas_acik else None,
             yas_max=yas[1] if yas_acik else None,
@@ -138,17 +147,19 @@ if img is not None:
             haric_hasta=haric_hasta,
         )
         t0 = time.perf_counter()
-        # ileride: vektor yuklenen goruntuden modelle uretilecek; veri setinden secildiyse
-        # o goruntunun kayitli vektoru kullanilacak
+        # ileride: surum'e gore OturumluPgvectorDeposu ya da QdrantDeposu(salt_okuma=True) secilecek;
+        # vektor yuklenen goruntuden modelle uretilecek, veri setinden secildiyse kayitli vektoru kullanilacak
         sonuclar = depo.ara(None, model, k, filtre)
         sure_ms = (time.perf_counter() - t0) * 1000
         st.session_state["sonuclar"] = sonuclar
         st.session_state["sure_ms"] = sure_ms
+        st.session_state["surum"] = surum
         # Arama ve sonuclari kaydedilir (gecmis, geri bildirim ve paylasim bu kayda baglanir)
         try:
             st.session_state["sorgu_id"] = sorgu_kaydet(None, hekim["id"], model, filtre,
                                                         sonuclar, sure_ms, k,
-                                                        kaynak_goruntu_id=kaynak_goruntu)
+                                                        kaynak_goruntu_id=kaynak_goruntu,
+                                                        surum=surum)
         except (ValueError, PermissionError):
             st.session_state["sorgu_id"] = None
 
@@ -156,7 +167,8 @@ if img is not None:
 sonuclar = st.session_state.get("sonuclar")
 if sonuclar is not None:
     st.warning("Bu sistem teşhis koymaz, karar destek amaçlıdır.")
-    st.caption(f"Yanıt süresi: {st.session_state['sure_ms']:.0f} ms · {len(sonuclar)} sonuç")
+    st.caption(f"Yanıt süresi: {st.session_state['sure_ms']:.0f} ms · {len(sonuclar)} sonuç · "
+               f"veritabanı: {st.session_state.get('surum', 'pgvector')}")
 
     if not sonuclar:
         st.info("Filtrelere uyan sonuç bulunamadı. Filtreleri genişletmeyi deneyin.")

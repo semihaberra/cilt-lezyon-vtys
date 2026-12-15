@@ -21,6 +21,7 @@ from datetime import datetime
 
 import streamlit as st
 
+from sahte_davet import davet_gonder
 from sahte_sorgu import sorgu_sahibi
 from sahte_veri import KULLANICILAR
 
@@ -93,15 +94,24 @@ def paylasim_olustur(baglanti, hekim_id, sorgu_id, hasta_eposta, hekim_notu=None
                                  "yönetici hesabına ait veya hesap pasif. Sonuçlar yalnızca aktif "
                                  "hasta hesaplarıyla paylaşılabilir.")
         hasta_id = hasta["id"]
+        davet_gerekli = eposta in d["davetliler"]      # davetli, henuz sifre belirlememis
     else:
         # Kayitli hesap yok: sifresiz davetli hasta hesabi acilir (FR-58)
         hasta_id = next(d["kullanici_sayac"])
         d["davetliler"][eposta] = {"id": hasta_id, "ad": (hasta_ad_soyad or "").strip() or "Davetli Hasta"}
+        davet_gerekli = True
 
     # Veritabanindaki uq_aktif_paylasim kisitinin karsiligi
     if any(p["aktif_mi"] and p["sorgu_id"] == sorgu_id and p["hasta_id"] == hasta_id
            for p in d["paylasimlar"]):
         raise PaylasimHatasi("Bu sonuç bu hastayla zaten paylaşılmış.")
+
+    # Gercekte tetikleyici kuyruga ekler, gonderici e-postayi atar (FR-58, FR-63)
+    if davet_gerekli:
+        davet_gonder(hasta_id, eposta, d["davetliler"][eposta]["ad"])
+    else:
+        print(f"[SAHTE E-POSTA] {eposta} adresine bildirim: hekiminiz bir sonucu sizinle paylaştı.",
+              flush=True)
 
     paylasim_id = next(d["paylasim_sayac"])
     d["paylasimlar"].append({
@@ -162,3 +172,9 @@ def paylasim_goruntulendi(baglanti, paylasim_id):
         if p["paylasim_id"] == paylasim_id and p["hasta_id"] == hasta_id and p["aktif_mi"]:
             return True
     raise PaylasimHatasi("Paylaşım bulunamadı.")
+
+
+def davetli_kaydini_kaldir(eposta):
+    """Davetli hasta sifresini belirleyince (sahte_davet.davet_kabul) hesabi artik
+    sahte_veri.KULLANICILAR'dadir; davetli listesinden cikarilir."""
+    _depo()["davetliler"].pop(eposta, None)

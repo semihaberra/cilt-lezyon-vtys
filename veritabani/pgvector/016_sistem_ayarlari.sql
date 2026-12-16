@@ -1,4 +1,6 @@
-﻿CREATE TABLE IF NOT EXISTS public.sistem_ayari (
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS public.sistem_ayari (
     ayar_id SMALLINT PRIMARY KEY
         CHECK (ayar_id = 1),
     vektor_veritabani VARCHAR(20) NOT NULL
@@ -160,3 +162,5 @@ GRANT EXECUTE ON FUNCTION
     public.vektor_veritabani_oku(),
     public.vektor_veritabani_degistir(TEXT)
 TO uygulama;
+
+COMMIT;

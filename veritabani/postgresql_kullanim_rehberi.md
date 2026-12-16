@@ -1,7 +1,7 @@
 # PostgreSQL ve pgvector Kurulum ve Kullanim Rehberi
 
 Hazirlayan: Nehir Mani
-Guncelleme: 15 Aralik 2026
+Guncelleme: 16 Aralik 2026
 
 ## 1. Ortam
 
@@ -41,16 +41,16 @@ gerceklestirilmistir.
 | 010 | 010_vektor_indeksleri.sql | nehir/vaka-deposu |
 | 011 | 011_hata_kayit_yetkileri.sql | nehir/vaka-deposu |
 
-| 012 | E-posta yetkileri ve davet kabulu | Semiha (bekleniyor) |
+| 012 | E-posta yetkileri ve davet kabulu | Semiha (PR #20, entegrasyon testi basarili) |
 | 013 | 013_indeks_testi_bellek.sql | nehir/vaka-deposu |
 | 014 | 014_rrf_sorgu_kayitlari.sql | nehir/vaka-deposu |
 | 015 | 015_kullanici_hesap_fonksiyonlari.sql | nehir/vaka-deposu |
 | 016 | 016_sistem_ayarlari.sql | nehir/vaka-deposu |
 
-014-016 betikleri test edilmis, asil veritabanina
-kalici olarak henuz uygulanmamistir.
+014-016 betikleri test edilmis ve 16 Aralik 2026 tarihinde
+asil veritabanina kalici olarak uygulanmistir.
 
-001-011 ve 013-016 betikleri izole ve bos PostgreSQL ortaminda
+001-016 betikleri izole ve bos PostgreSQL ortaminda
 basariyla test edilmistir.
 
 006 numarali betik vtys veritabani adini kullanir.
@@ -71,6 +71,7 @@ Bagimsiz hata kayit baglantisi.
 
 Uygulama baglantisi uygulama_giris hesabi ile kurulur.
 Hata kaydi vtys_hata_giris hesabi ile yazilir.
+Bu LOGIN rolu 011 ile otomatik olusturulur ve vtys_hata_yazici rolunun sinirli yetkilerini alir.
 
 Giris hesaplarinin sifreleri her ortamda guvenli
 bicimde ayarlanmalidir.
@@ -181,7 +182,7 @@ Ortak RRF kayit ve gecmis destegi PostgreSQL ve
 Qdrant entegrasyon testlerinde dogrulanmistir.
 
 Metin aramasi veritabani entegrasyonu test edilmistir.
-Gercek CLIP kodlayicisiyla son entegrasyon beklemektedir.
+Gercek CLIP kodlayicisi entegrasyonu Semiha tarafindan test edildi. Kontrollu 20/20 test ve gercek CLIP testi basarili.
 
 ## 9. Raporlama
 
@@ -226,14 +227,9 @@ Dallar birlestirildiginde kaynak yolu guncellenmelidir.
 
 ## 12. Bilinen eksikler
 
-- 014-016 kalici sema uygulamasi
-- 012 ile nihai kurulum testi
-- ER diyagraminin guncellenmesi
-- Yeni kimlik giris rolunun gercek baglanti testi
 - FR-69 yapilandirma varsayilani ve arayuz entegrasyonu
-- Gercek CLIP metin kodlayicisi entegrasyonu
-- Ortak PostgreSQL-Qdrant kiyaslamasi
-- Yedekleme ve geri yukleme entegrasyonu
+- Ortak kiyaslama sonuclarinin nihai kabul ve rapor entegrasyonu
+- Yedekleme ve geri yuklemenin nihai ekip entegrasyonu
 - Streamlit uctan uca uygulama testleri
 
 Filtreli aramalarda 200 ms performans hedefi
@@ -346,6 +342,7 @@ SQL fonksiyonu mevcut ozetin degismedigini kontrol eder.
 Yeni ozet uygulamada bcrypt ile uretilir.
 
 KVKK ve silme talebi hasta rolune ozeldir.
+KVKK onayi olmayan hastanin paylasim erisimi 015 ile eklenen kisitlayici RLS politikasi tarafindan engellenir.
 Tekrarlanan onay ve talep FALSE dondurur.
 Silme talebi denetim kaydinda bekliyor olarak tutulur.
 Hesap otomatik silinmez.
@@ -412,3 +409,45 @@ Ek test komutlari:
     python -m testler.rrf_gecmis_test
 
 Hesap testleri bcrypt kutuphanesini gerektirir.
+
+
+## Kalici sema ve kimlik baglantisi
+
+011, 012, 014, 015 ve 016 betikleri 16 Aralik 2026
+tarihinde asil PostgreSQL veritabanina uygulanmistir.
+
+012 icin Semiha'nin 4b8b91a surumu kullanilmistir.
+Nihai birlestirmede guncel 012 surumu kontrol edilmelidir.
+
+Kimlik baglantisi POSTGRES_KIMLIK_DSN degiskeni ile
+uygulama_kimlik_giris hesabindan kurulur.
+
+davet_kabul fonksiyonu bu hesap uzerinden cagrilir.
+Uygulama rolu davet_kabul fonksiyonunu cagiramaz.
+
+Kimlik rolu dogrudan kullanici tablosunu okuyamaz,
+eposta gonderici fonksiyonlarini kullanamaz ve
+sistem ayarlarini degistiremez.
+
+Giris hesaplarinin sifreleri yerel ortamda belirlenir.
+Sifreler GitHub'a eklenmez.
+
+
+## 16. Nihai ER diyagrami ve kopya taramasi
+
+ER diyagrami nehir/erd-final dalinda c4c6b35 commit'i
+ile 17 tablolu guncel semaya uygun hale getirilmistir.
+
+Kopya taramasi sonuclari:
+
+- kopya_tarama_sonuclari.md
+- kiyaslama/sonuclar/olasi_kopyalar_pgvector_clip_099.csv
+
+CLIP modeli, 0.99 esik ve 10 komsu ile
+42705 aranabilir goruntu taranmistir.
+
+34 aday cift bulunmustur.
+Mevcut kopya isaretleri degistirilmemistir.
+
+Qdrant ile kimlik bazinda karsilastirma icin
+Qdrant sonuc dosyasi gereklidir.

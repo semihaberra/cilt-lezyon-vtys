@@ -2,6 +2,7 @@ import os
 import time
 
 from pathlib import Path
+from testler.sql_test_yardimci import sql_test_govdesi
 from uuid import uuid4
 from contextlib import contextmanager
 
@@ -409,6 +410,7 @@ def main():
         / "pgvector"
         / "014_rrf_sorgu_kayitlari.sql"
     ).read_text(encoding="utf-8-sig")
+    sql_betigi = sql_test_govdesi(sql_betigi)
 
     with psycopg.connect(
         os.environ["POSTGRES_DSN"],

@@ -1,3 +1,4 @@
+from pathlib import Path
 import subprocess
 
 from uuid import uuid4
@@ -40,6 +41,7 @@ def metin(*args):
 kaynaklar = [
     ("origin/main", range(1, 10)),
 
+    ("origin/pr-20", [12]),
     ("HEAD", [10, 11, 13, 14, 15, 16])
 ]
 
@@ -78,21 +80,24 @@ for dal, numaralar in kaynaklar:
 
         dosya = eslesen[0]
 
-        icerik = calistir(
-            "git",
-            "show",
-            f"{commit}:{dosya}"
-        ).stdout
+        if dal == "HEAD":
+            icerik = Path(dosya).read_bytes()
+        else:
+            icerik = calistir(
+                "git",
+                "show",
+                f"{commit}:{dosya}"
+            ).stdout
 
         betikler.append(
-            (numara, dal, commit, dosya, icerik)
+            (numara, dal, "WORKTREE" if dal == "HEAD" else commit, dosya, icerik)
         )
 
 betikler.sort(key=lambda x: x[0])
 
-assert len(betikler) == 15
+assert len(betikler) == 16
 
-print("BASARILI: 001-011 ve 013-016 SQL dosyalari bulundu (012 bekleniyor)")
+print("BASARILI: 001-016 SQL dosyalari bulundu")
 
 for numara, dal, commit, dosya, icerik in betikler:
 
@@ -429,6 +434,192 @@ try:
         """) == "f"
 
     print("BASARILI: Dogrudan kullanici okuma yetkisi yok")
+
+    assert sorgu("""
+        SELECT rolcanlogin
+           AND NOT rolsuper
+           AND NOT rolcreatedb
+           AND NOT rolcreaterole
+           AND NOT rolreplication
+           AND NOT rolbypassrls
+        FROM pg_roles
+        WHERE rolname = 'vtys_hata_giris'
+    """) == "t"
+
+    assert sorgu("""
+        SELECT pg_has_role(
+            'vtys_hata_giris',
+            'vtys_hata_yazici',
+            'USAGE'
+        )
+    """) == "t"
+
+    for sutun in (
+        "zaman",
+        "islem_adi",
+        "kaynak_veritabani",
+        "hata_kodu",
+        "mesaj",
+        "kullanici_id"
+    ):
+        assert sorgu(f"""
+            SELECT has_column_privilege(
+                'vtys_hata_giris',
+                'public.hata_kaydi',
+                '{sutun}',
+                'INSERT'
+            )
+        """) == "t"
+
+    for yetki in ("SELECT", "UPDATE", "DELETE"):
+        assert sorgu(f"""
+            SELECT has_table_privilege(
+                'vtys_hata_giris',
+                'public.hata_kaydi',
+                '{yetki}'
+            )
+        """) == "f"
+
+    for yetki in ("SELECT", "UPDATE"):
+        assert sorgu(f"""
+            SELECT has_any_column_privilege(
+                'vtys_hata_giris',
+                'public.hata_kaydi',
+                '{yetki}'
+            )
+        """) == "f"
+
+    assert sorgu("""
+        SELECT has_sequence_privilege(
+            'vtys_hata_giris',
+            'public.hata_kaydi_hata_id_seq',
+            'USAGE'
+        )
+    """) == "t"
+
+    print("BASARILI: Hata giris rolu ve sinirli yetkileri")
+
+    assert sorgu("""
+        SELECT COUNT(*)
+        FROM pg_policies
+        WHERE schemaname = 'public'
+          AND tablename = 'paylasim'
+          AND policyname = 'paylasim_kvkk_kontrolu'
+          AND permissive = 'RESTRICTIVE'
+    """) == "1"
+
+    print("BASARILI: KVKK kisitlayici RLS politikasi")
+
+    for rol, beklenen in (
+        ("uygulama_kimlik_giris", "t"),
+        ("uygulama", "f"),
+        ("uygulama_giris", "f"),
+        ("eposta_gonderici", "f")
+    ):
+        assert sorgu(f"""
+            SELECT has_function_privilege(
+                '{rol}',
+                'public.davet_kabul(text,text,boolean)',
+                'EXECUTE'
+            )
+        """) == beklenen
+
+    print("BASARILI: Davet kabul yetkileri")
+
+    sonuc = calistir(
+        "docker",
+        "exec",
+        "-i",
+        konteyner,
+        "psql",
+        "-U",
+        "postgres",
+        "-d",
+        "vtys",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-f",
+        "-",
+        veri=Path(
+            "testler/test_015_kvkk_erisim.sql"
+        ).read_bytes()
+    )
+
+    print(sonuc.stdout.decode("utf-8", errors="replace"))
+    print(sonuc.stderr.decode("utf-8", errors="replace"))
+
+    assert sorgu("""
+        SELECT COUNT(*)
+        FROM public.kullanici
+        WHERE kullanici_id IN (9501, 9502, 9503)
+    """) == "0"
+
+    print("BASARILI: Gecici KVKK test kayitlari temizlendi")
+
+    for dal, ad in (
+        ("origin/main", "test_007_kullanici_yonetimi.sql"),
+        ("origin/main", "test_008_paylasim_denetim.sql"),
+        ("origin/main", "test_008_paylasim_okuma.sql"),
+        ("origin/main", "test_009_eposta.sql"),
+        ("origin/pr-20", "test_012_davet_eposta.sql")
+    ):
+        sql = calistir(
+            "git", "show",
+            f"{dal}:veritabani/testler/{ad}"
+        ).stdout.decode("utf-8-sig")
+
+        if ad.startswith("test_008"):
+            hedef = "SET LOCAL ROLE uygulama;"
+            assert hedef in sql
+            sql = sql.replace(
+                hedef,
+                "UPDATE public.kullanici "
+                "SET kvkk_onay_zamani = NOW() "
+                "WHERE rol = 'hasta' AND aktif_mi;\n\n"
+                + hedef,
+                1
+            )
+
+        if ad.startswith("test_012"):
+            once, ayrac, sonra = sql.partition("-- TEST 6:")
+            assert ayrac
+            assert sonra.count("SET LOCAL ROLE uygulama;") == 7
+            sql = once + ayrac + sonra.replace(
+                "SET LOCAL ROLE uygulama;",
+                "SET LOCAL ROLE uygulama_kimlik_giris;"
+            )
+
+        for tablo, sutun in (
+            ("kullanici", "kullanici_id"),
+            ("sorgu", "sorgu_id"),
+            ("paylasim", "paylasim_id"),
+            ("eposta_kuyrugu", "eposta_id"),
+            ("denetim_kaydi", "kayit_id")
+        ):
+            assert sorgu(
+                f"SELECT COUNT(*) FROM public.{tablo}"
+            ) == "0"
+
+            sorgu(f"""
+                SELECT setval(
+                    pg_get_serial_sequence(
+                        'public.{tablo}', '{sutun}'
+                    ),
+                    1,
+                    false
+                )
+            """)
+
+        sonuc = calistir(
+            "docker", "exec", "-i", konteyner,
+            "psql", "-U", "postgres", "-d", "vtys",
+            "-v", "ON_ERROR_STOP=1", "-f", "-",
+            veri=sql.encode("utf-8")
+        )
+
+        print(sonuc.stdout.decode("utf-8", errors="replace"))
+        print(sonuc.stderr.decode("utf-8", errors="replace"))
+        print("REGRESYON BASARILI:", ad)
 
     print("\nTUM BIRLESIK SQL KURULUM TESTLERI BASARILI")
 

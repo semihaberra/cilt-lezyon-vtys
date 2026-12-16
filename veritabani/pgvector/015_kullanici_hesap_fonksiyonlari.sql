@@ -1,4 +1,6 @@
-﻿DO $$
+BEGIN;
+
+DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_roles
@@ -441,3 +443,42 @@ GRANT EXECUTE ON FUNCTION
     public.kvkk_onayla(),
     public.hesap_silme_talebi_olustur()
 TO uygulama;
+
+GRANT EXECUTE ON FUNCTION public.kvkk_onay_durumu()
+TO paylasim_okuma_sahibi, paylasim_denetim_sahibi;
+
+DROP POLICY IF EXISTS paylasim_kvkk_kontrolu
+ON public.paylasim;
+
+CREATE POLICY paylasim_kvkk_kontrolu
+ON public.paylasim
+AS RESTRICTIVE
+FOR SELECT
+TO uygulama, paylasim_okuma_sahibi, paylasim_denetim_sahibi
+USING (
+    CASE
+        WHEN current_setting('app.rol', true) = 'hasta'
+        THEN public.kvkk_onay_durumu()
+        ELSE TRUE
+    END
+);
+
+DO $$
+BEGIN
+    IF to_regprocedure(
+        'public.davet_kabul(text,text,boolean)'
+    ) IS NOT NULL THEN
+
+        REVOKE ALL ON FUNCTION
+            public.davet_kabul(TEXT, TEXT, BOOLEAN)
+        FROM PUBLIC, uygulama, uygulama_giris;
+
+        GRANT EXECUTE ON FUNCTION
+            public.davet_kabul(TEXT, TEXT, BOOLEAN)
+        TO uygulama_kimlik_giris;
+
+    END IF;
+END
+$$;
+
+COMMIT;

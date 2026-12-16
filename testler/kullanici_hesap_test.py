@@ -1,8 +1,9 @@
-﻿import os
+import os
 import bcrypt
 import psycopg
 
 from pathlib import Path
+from testler.sql_test_yardimci import sql_test_govdesi
 from uuid import uuid4
 
 
@@ -27,6 +28,7 @@ def main():
     betik = Path(
         "veritabani/pgvector/015_kullanici_hesap_fonksiyonlari.sql"
     ).read_text(encoding="utf-8-sig")
+    betik = sql_test_govdesi(betik)
 
     ek = uuid4().hex[:12]
 

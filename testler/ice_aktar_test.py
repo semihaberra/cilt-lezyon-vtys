@@ -1,0 +1,218 @@
+"""
+FR-64 içe aktarma: okuma ve kayıt denetimi birim testleri.
+Veritabanı ve model gerekmez; veritabanındaki durum sahte bir nesneyle verilir.
+
+Çalıştırma (proje kök klasöründen):
+    python -m pytest testler/ice_aktar_test.py -v
+"""
+import pytest
+
+from veritabani import ice_aktar as ia
+
+
+def durum(**degisen):
+    temel = dict(
+        teshisler={
+            "melanoma": {"ad": "melanom", "kotu_huylu_mu": True},
+            "nevus": {"ad": "nevüs", "kotu_huylu_mu": False},
+        },
+        bolgeler={"torso": "gövde"},
+        modeller={},
+        mevcut_goruntuler=set(),
+        mevcut_yollar=set(),
+        lezyonlar={},
+        hastalar={},
+    )
+    temel.update(degisen)
+    return ia.VeritabaniDurumu(**temel)
+
+
+@pytest.fixture
+def veri(tmp_path):
+    (tmp_path / "yeni").mkdir()
+    for ad in ("a.jpg", "b.jpg"):
+        (tmp_path / "yeni" / ad).write_bytes(b"x")
+    return tmp_path
+
+
+def kayit(**degisen):
+    k = {
+        "goruntu_id": "ISIC_9000001", "veri_seti": "isic2020",
+        "lezyon_id": "IL_9000001", "hasta_id": "IP_9000001",
+        "teshis_kod": "melanoma", "dosya_yolu": "yeni/a.jpg",
+        "yas": 45, "cinsiyet_kod": "female", "bolge_kod": "torso", "kotu_huylu": True,
+    }
+    k.update(degisen)
+    return k
+
+
+def denetle(kayitlar, veri, **d):
+    return ia.kayitlari_denetle(kayitlar, durum(**d), veri)
+
+
+# --- Kayıt denetimi -----------------------------------------------------------
+
+def test_gecerli_kayit(veri):
+    gecerli, hatalar = denetle([kayit()], veri)
+    assert hatalar == []
+    assert len(gecerli) == 1
+
+
+def test_kotu_huylu_bos_ise_teshis_tablosundan_alinir(veri):
+    gecerli, _ = denetle([kayit(kotu_huylu=None)], veri)
+    assert gecerli[0][1]["kotu_huylu"] is True
+
+
+@pytest.mark.parametrize("degisen, beklenen", [
+    ({"yas": 130}, "0–120"),
+    ({"yas": "kırk"}, "sayı"),
+    ({"cinsiyet_kod": "erkek"}, "cinsiyet_kod"),
+    ({"veri_seti": "isic2019"}, "veri_seti"),
+    ({"hasta_id": None}, "hasta_id zorunlu"),
+    ({"teshis_kod": "psoriasis"}, "teshis tablosunda yok"),
+    ({"kotu_huylu": False}, "DBR-138"),
+    ({"bolge_kod": "kuyruk"}, "anatomik_bolge"),
+    ({"dosya_yolu": "../.env"}, "göreli"),
+    ({"dosya_yolu": "C:/Windows/x.jpg"}, "göreli"),
+    ({"dosya_yolu": "yeni/a.txt"}, "JPG"),
+    ({"dosya_yolu": "yeni/yok.jpg"}, "bulunamadı"),
+    ({"lezyon_id": None}, "lezyon_id zorunlu"),
+    ({"goruntu_id": 123}, "metin olmalı"),
+    ({"tani": "x"}, "tanımsız alan"),
+])
+def test_hatali_alan(veri, degisen, beklenen):
+    gecerli, hatalar = denetle([kayit(**degisen)], veri)
+    assert gecerli == []
+    assert len(hatalar) == 1
+    assert hatalar[0].kayit_no == 1
+    assert beklenen in hatalar[0].neden
+
+
+def test_veritabaninda_olan_goruntu_reddedilir(veri):
+    _, hatalar = denetle([kayit()], veri, mevcut_goruntuler={"ISIC_9000001"})
+    assert "zaten var" in hatalar[0].neden
+
+
+def test_veritabaninda_olan_dosya_yolu_reddedilir(veri):
+    _, hatalar = denetle([kayit()], veri, mevcut_yollar={"yeni/a.jpg"})
+    assert "başka bir görüntüye ait" in hatalar[0].neden
+
+
+def test_dosyada_tekrarlanan_kimlik_ikinci_kayitta_raporlanir(veri):
+    gecerli, hatalar = denetle([kayit(), kayit(dosya_yolu="yeni/b.jpg")], veri)
+    assert [no for no, _ in gecerli] == [1]
+    assert hatalar[0].kayit_no == 2
+    assert "1. kayıtta" in hatalar[0].neden
+
+
+def test_dosya_icinde_celiskili_lezyon(veri):
+    ikinci = kayit(goruntu_id="ISIC_9000002", dosya_yolu="yeni/b.jpg",
+                   teshis_kod="nevus", kotu_huylu=None)
+    gecerli, hatalar = denetle([kayit(), ikinci], veri)
+    assert [no for no, _ in gecerli] == [1]
+    assert hatalar[0].kayit_no == 2
+    assert "teshis_kod" in hatalar[0].neden
+
+
+def test_lezyon_veritabaniyla_celisirse_reddedilir(veri):
+    db = {"IL_9000001": (False, "IP_9000001", "nevus", "torso")}
+    _, hatalar = denetle([kayit()], veri, lezyonlar=db)
+    assert "veritabanındakiyle çelişiyor" in hatalar[0].neden
+
+
+def test_bos_deger_veritabanindaki_dolu_degerle_cakisir(veri):
+    # toplu_yukle'deki kural: dosyada boş, veritabanında dolu ise çelişki
+    db = {"IL_9000001": (True, "IP_9000001", "melanoma", "torso")}
+    _, hatalar = denetle([kayit(bolge_kod=None)], veri, lezyonlar=db)
+    assert "bolge_kod" in hatalar[0].neden
+
+
+def test_ayni_lezyonun_yeni_goruntusu_kabul_edilir(veri):
+    db = {"IL_9000001": (True, "IP_9000001", "melanoma", "torso")}
+    gecerli, hatalar = denetle([kayit()], veri, lezyonlar=db,
+                               hastalar={"IP_9000001": ("female", "isic2020")})
+    assert hatalar == [] and len(gecerli) == 1
+
+
+def test_hasta_cinsiyeti_veritabaniyla_celisirse_reddedilir(veri):
+    _, hatalar = denetle([kayit()], veri, hastalar={"IP_9000001": ("male", "isic2020")})
+    assert "hasta IP_9000001" in hatalar[0].neden
+
+
+# --- Dosya okuma ----------------------------------------------------------------
+
+def test_json_liste_olmali(tmp_path):
+    yol = tmp_path / "v.json"
+    yol.write_text('{"goruntu_id": "x"}', encoding="utf-8")
+    with pytest.raises(ia.IceAktarmaHatasi, match="listesi"):
+        ia.dosya_oku(yol)
+
+
+def test_bozuk_json_satir_numarasiyla_raporlanir(tmp_path):
+    yol = tmp_path / "v.json"
+    yol.write_text('[\n {"goruntu_id": "x",}\n]', encoding="utf-8")
+    with pytest.raises(ia.IceAktarmaHatasi, match="satır 2"):
+        ia.dosya_oku(yol)
+
+
+def test_desteklenmeyen_uzanti(tmp_path):
+    yol = tmp_path / "v.csv"
+    yol.write_text("a,b", encoding="utf-8")
+    with pytest.raises(ia.IceAktarmaHatasi, match="json veya .xml"):
+        ia.dosya_oku(yol)
+
+
+XML_GECERLI = """<?xml version="1.0" encoding="UTF-8"?>
+<vakalar>
+  <vaka>
+    <goruntu_id>ISIC_9000001</goruntu_id>
+    <veri_seti>isic2020</veri_seti>
+    <lezyon_id>IL_9000001</lezyon_id>
+    <hasta_id>IP_9000001</hasta_id>
+    <teshis_kod>melanoma</teshis_kod>
+    <dosya_yolu>yeni/a.jpg</dosya_yolu>
+    <yas>45</yas>
+    <cinsiyet_kod>female</cinsiyet_kod>
+    <bolge_kod>torso</bolge_kod>
+    <kotu_huylu>true</kotu_huylu>
+  </vaka>
+</vakalar>
+"""
+
+
+def test_xml_okunur_ve_denetlenir(veri):
+    yol = veri / "v.xml"
+    yol.write_text(XML_GECERLI, encoding="utf-8")
+    ham = ia.dosya_oku(yol)
+    gecerli, hatalar = ia.kayitlari_denetle(ham, durum(), veri)
+    assert hatalar == []
+    assert gecerli[0][1]["yas"] == 45.0
+    assert gecerli[0][1]["kotu_huylu"] is True
+
+
+def test_xml_dis_varlik_saldirisi_reddedilir(tmp_path):
+    yol = tmp_path / "v.xml"
+    yol.write_text(
+        '<?xml version="1.0"?>\n'
+        '<!DOCTYPE vakalar [<!ENTITY gizli SYSTEM "file:///etc/passwd">]>\n'
+        '<vakalar><vaka><goruntu_id>&gizli;</goruntu_id></vaka></vakalar>',
+        encoding="utf-8")
+    with pytest.raises(ia.IceAktarmaHatasi, match="DTD"):
+        ia.dosya_oku(yol)
+
+
+def test_xml_kok_vakalar_olmali(tmp_path):
+    yol = tmp_path / "v.xml"
+    yol.write_text("<kayitlar><vaka/></kayitlar>", encoding="utf-8")
+    with pytest.raises(ia.IceAktarmaHatasi, match="<vakalar>"):
+        ia.dosya_oku(yol)
+
+
+def test_xml_tekrarlanan_alan_kayit_hatasi_olur(veri):
+    yol = veri / "v.xml"
+    yol.write_text(
+        "<vakalar><vaka><goruntu_id>A</goruntu_id><goruntu_id>B</goruntu_id></vaka></vakalar>",
+        encoding="utf-8")
+    _, hatalar = ia.kayitlari_denetle(ia.dosya_oku(yol), durum(), veri)
+    assert hatalar[0].kayit_no == 1
+    assert "birden çok kez" in hatalar[0].neden

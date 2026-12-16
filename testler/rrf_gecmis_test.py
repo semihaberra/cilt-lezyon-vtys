@@ -427,7 +427,21 @@ def main():
                 "SET LOCAL statement_timeout = '60s'"
             )
 
-            con.execute(sql_betigi)
+            rrf_kurulu = con.execute("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'sorgu'
+                      AND column_name = 'sorgu_vektoru_biomedclip'
+                ) AS kurulu
+            """).fetchone()["kurulu"]
+
+            if not rrf_kurulu:
+                con.execute(sql_betigi)
+                print("BASARILI: 014 gecici olarak uygulandi")
+            else:
+                print("BASARILI: Mevcut 014 semasi kullaniliyor")
 
             register_vector(con)
 
@@ -749,6 +763,88 @@ def main():
             print(
                 "BASARILI: Yeniden arama eski kayitlari degistirmedi"
             )
+
+            with con.transaction(force_rollback=True):
+
+                assert yeniden_arama_bilgisi(
+                    con, normal_id, hekim
+                )["sorgu_turu"] == "goruntu"
+
+                print("BASARILI: Eski goruntu sorgulariyla uyumluluk")
+
+                parametreler = dict(
+                    baglanti=con,
+                    hekim_id=hekim,
+                    model="clip",
+                    filtre=filtre,
+                    sonuclar=normal_sonuclar,
+                    yanit_suresi_ms=100,
+                    k=10,
+                    sorgu_vektoru=clip,
+                    sorgu_turu="metin"
+                )
+
+                metin_id = sorgu_kaydet(**parametreler)
+
+                detay = sorgu_detayi(con, metin_id, hekim)
+
+                assert detay["sorgu"]["filtreler"]["sorgu_turu"] == "metin"
+                assert detay["sorgu"]["kaynak_goruntu_id"] is None
+
+                print("BASARILI: Metin sorgusu kaydi")
+
+                tekrar = yeniden_ara(
+                    con, metin_id, hekim, {"pgvector": depo}
+                )
+
+                assert tekrar["sorgu_turu"] == "metin"
+
+                assert [
+                    s.goruntu_id for s in tekrar["sonuclar"]
+                ] == [
+                    s.goruntu_id for s in normal_sonuclar
+                ]
+
+                print("BASARILI: Metin sorgusunun yeniden calistirilmasi")
+
+                qdrant_id = sorgu_kaydet(**(
+                    parametreler | {
+                        "surum": "qdrant",
+                        "sorgu_vektoru": None
+                    }
+                ))
+
+                assert con.execute("""
+                    SELECT sorgu_vektoru IS NULL AS bos
+                    FROM sorgu
+                    WHERE sorgu_id = %s
+                """, (qdrant_id,)).fetchone()["bos"]
+
+                bilgi = yeniden_arama_bilgisi(
+                    con, qdrant_id, hekim,
+                    lambda sid, model: clip
+                )
+
+                assert bilgi["sorgu_turu"] == "metin"
+                assert bilgi["surum"] == "qdrant"
+                assert bilgi["model"] == "clip"
+
+                print("BASARILI: Qdrant metin sorgusu kayit sozlesmesi")
+
+                for hatali in (
+                    {"sorgu_turu": "gecersiz"},
+                    {"model": "biomedclip"},
+                    {"kaynak_goruntu_id": gid}
+                ):
+                    try:
+                        sorgu_kaydet(**(parametreler | hatali))
+                    except ValueError:
+                        pass
+                    else:
+                        raise AssertionError("Hatali metin sorgusu kabul edildi")
+
+                print("BASARILI: Hatali metin sorgulari reddedildi")
+
 
             for rol, kimlik in (
                 ("hekim", diger_hekim),

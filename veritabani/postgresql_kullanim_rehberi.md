@@ -396,7 +396,17 @@ Bakim amacli kimlik tutarlilik kontrolu:
 
     python -m veritabani.sorgu_tutarliligi
 
-Bakim DSN'si ve QDRANT_OKUMA_ANAHTARI gerektirir.
+POSTGRES_DSN ve QDRANT_OKUMA_ANAHTARI gerektirir.
+PostgreSQL baglantisi RLS politikalarina takilmadan
+tum sorgu kimliklerini okuyabilen yetkili bakim
+hesabi ile kurulmalidir.
+
+row_security = off tek basina RLS yetkisi vermez.
+Yetkisiz baglantida sorgu hata verir.
+
+POSTGRES_UYGULAMA_DSN ve POSTGRES_KIMLIK_DSN
+bu bakim islemi icin kullanilmamalidir.
+Yonetim DSN'si normal uygulama oturumuna verilmez.
 Eksik ve sahipsiz kimlikleri raporlar, veri silmez.
 Eszamanli yazma olmayan bakim penceresinde calistirilir.
 Vektor icerigi dogrulamasi yapmaz.

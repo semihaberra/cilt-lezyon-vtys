@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 
 from veritabani import oturum as _oturum
 from veritabani.depo import Filtre, Sonuc            # noqa: F401  (ekranlar buradan alir)
-from veritabani.hata_yonetimi import hata_kaydet, hata_mesaji_al
+from veritabani.hata_yonetimi import VeritabaniHatasi, hata_kaydet, hata_mesaji_al
 from veritabani import sorgu_gecmisi as _gecmis
 from veritabani import sorgu_kayit as _kayit
 
@@ -77,6 +77,9 @@ def kullanici_mesaji(hata):
     """Herhangi bir hatayi kullaniciya gosterilecek Turkce mesaja cevirir."""
     if isinstance(hata, VtHatasi):
         return str(hata)
+    if isinstance(hata, VeritabaniHatasi):
+        # Nehir'in guvenli deposu: hata zaten kaydedildi, mesaj ham ayrinti icermez
+        return ULASILAMIYOR if "baglanti" in str(hata).lower() else str(hata)
     if isinstance(hata, psycopg.Error):
         ana = getattr(getattr(hata, "diag", None), "message_primary", None)
         if ana in _MESAJLAR:
@@ -280,6 +283,8 @@ def _hekim_ile(islev, hekim_id, *args, **kwargs):
     except psycopg.Error as e:
         _kaydet(islev.__name__, e, hekim_id)
         raise VtHatasi(kullanici_mesaji(e)) from None
+    except VeritabaniHatasi as e:
+        raise VtHatasi(kullanici_mesaji(e)) from None
     except PermissionError:
         raise VtHatasi(YETKISIZ) from None
 
@@ -323,6 +328,31 @@ def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, 
         raise VtHatasi("Arama kaydedilemedi.") from None
 
 
+def rrf_sorgu_kaydet(_baglanti, hekim_id, filtre, sonuclar, yanit_suresi_ms, k, clip_vektoru,
+                     biomedclip_vektoru, kaynak_goruntu_id=None, rrf_k=60, aday_sayisi=None,
+                     gruplu=False, surum="pgvector"):
+    """RRF aramasini kaydeder (Nehir'in rrf_kayit.py'si). Qdrant'ta iki vektor sorgu_vektorleri
+    koleksiyonuna yazilir; yazim basarisiz olursa PostgreSQL islemi geri alinir (rrf_kayit icinde)."""
+    from veritabani.rrf_kayit import rrf_sorgu_kaydet as _rrf_kaydet
+    try:
+        with uygulama_baglantisi(hekim_id, "hekim") as baglanti:
+            return _rrf_kaydet(
+                baglanti, hekim_id, filtre, sonuclar, yanit_suresi_ms, k, clip_vektoru,
+                biomedclip_vektoru, kaynak_goruntu_id=kaynak_goruntu_id, rrf_k=rrf_k,
+                aday_sayisi=aday_sayisi, gruplu=gruplu, surum=surum,
+                qdrant_sorgu_deposu=_qdrant_sorgu_deposu() if surum == "qdrant" else None)
+    except psycopg.Error as e:
+        _kaydet("rrf_sorgu_kaydet", e, hekim_id)
+        raise VtHatasi(kullanici_mesaji(e)) from None
+    except PermissionError:
+        raise VtHatasi(YETKISIZ) from None
+    except VtHatasi:
+        raise
+    except Exception as e:
+        gunluk.warning("rrf sorgusu kaydedilemedi (%s)", type(e).__name__)
+        raise VtHatasi("Arama kaydedilemedi.") from None
+
+
 def geri_bildirim_kaydet(_baglanti, sorgu_id, hekim_id, faydali_mi, yorum=None):
     return _hekim_ile(_kayit.geri_bildirim_kaydet, hekim_id, sorgu_id, hekim_id, faydali_mi, yorum)
 
@@ -353,8 +383,9 @@ class _Depolar:
 def yeniden_ara(_baglanti, sorgu_id, hekim_id, depolar=None, qdrant_vektor_oku=None):
     depolar = depolar or _Depolar(hekim_id)
     try:
-        return _hekim_ile(_gecmis.yeniden_ara, hekim_id, sorgu_id, hekim_id, depolar,
-                          qdrant_vektor_oku or _qdrant_sorgu_vektoru)
+        with _arama_hatalari():         # Qdrant / guvenli depo hatalari
+            return _hekim_ile(_gecmis.yeniden_ara, hekim_id, sorgu_id, hekim_id, depolar,
+                              qdrant_vektor_oku or _qdrant_sorgu_vektoru)
     except ValueError as e:
         gunluk.warning("yeniden arama yapilamadi (sorgu_id=%s): %s", sorgu_id, e)
         raise VtHatasi("Bu arama yeniden çalıştırılamadı (sorgu vektörü bulunamadı).") from None
@@ -407,17 +438,42 @@ def _qdrant_sorgu_vektoru(sorgu_id, model):
     return None if kayit is None else kayit["vektorler"].get(model)
 
 
-def ara(hekim_id, surum, vektor, model, k, filtre):
-    """Arama: depo hatalari (PostgreSQL ya da Qdrant) VtHatasi'na cevrilir."""
+@contextmanager
+def _arama_hatalari():
+    """Depo hatalarini (PostgreSQL ya da Qdrant) VtHatasi'na cevirir."""
     from veritabani.qdrant.hata import DepoHatasi
     try:
-        return vaka_deposu(hekim_id, surum).ara(vektor, model, k, filtre)
+        yield
     except DepoHatasi as e:            # Qdrant: mesaj zaten kullaniciya uygun
         raise VtHatasi(e.mesaj) from None
-    except psycopg.Error as e:
+    except (psycopg.Error, VeritabaniHatasi) as e:      # PostgreSQL / Nehir'in guvenli deposu
         raise VtHatasi(kullanici_mesaji(e)) from None
     except PermissionError:
         raise VtHatasi(YETKISIZ) from None
+
+
+def ara(hekim_id, surum, vektor, model, k, filtre):
+    """Tek modelle arama (FR-03), secili veritabaninda (FR-69)."""
+    with _arama_hatalari():
+        return vaka_deposu(hekim_id, surum).ara(vektor, model, k, filtre)
+
+
+def rrf_ara(hekim_id, surum, clip_vektoru, biomedclip_vektoru, k, filtre):
+    """Iki modelin siralamalarini RRF ile birlestirir (Nehir'in rrf_arama.py'si).
+    Donus: RrfSonuc listesi (sonuc, rrf_skoru, model siralari ve benzerlikleri)."""
+    from veritabani.rrf_arama import rrf_ara as _rrf_ara
+    with _arama_hatalari():
+        return _rrf_ara(vaka_deposu(hekim_id, surum), clip_vektoru, biomedclip_vektoru, k, filtre)
+
+
+def metinle_ara(hekim_id, surum, metin, k, filtre):
+    """FR-29: metin aciklamasiyla arama (yalnizca CLIP; Nehir'in metin_arama.py'si)."""
+    from veritabani.metin_arama import metinle_ara as _metinle_ara
+    with _arama_hatalari():
+        try:
+            return _metinle_ara(vaka_deposu(hekim_id, surum), metin, k, filtre)
+        except ValueError:
+            raise VtHatasi("Aranacak görüntüyü tarif eden bir metin yazın.") from None
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -425,7 +481,7 @@ def secenekler(hekim_id, kod_sutunu, ad_sutunu):
     """Filtre menuleri ({kod: Turkce ad}); 10 dakika onbellekte tutulur."""
     try:
         return vaka_deposu(hekim_id, "pgvector").secenekler(kod_sutunu, ad_sutunu)
-    except psycopg.Error as e:
+    except (psycopg.Error, VeritabaniHatasi) as e:
         raise VtHatasi(kullanici_mesaji(e)) from None
 
 
@@ -433,7 +489,7 @@ def kayitli_vektor(hekim_id, goruntu_id, model):
     """FR-28: veri setinden secilen goruntunun kayitli model vektoru (iki veritabaninda ayni)."""
     try:
         return vaka_deposu(hekim_id, "pgvector").vektor_oku(goruntu_id, model)
-    except psycopg.Error as e:
+    except (psycopg.Error, VeritabaniHatasi) as e:
         raise VtHatasi(kullanici_mesaji(e)) from None
 
 

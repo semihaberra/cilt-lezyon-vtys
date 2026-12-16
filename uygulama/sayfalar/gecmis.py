@@ -4,8 +4,8 @@ import pandas as pd
 import streamlit as st
 
 from kimlik import rol_gerekli
-from vt import (VERI, VtHatasi, gecmis_sorgular, resim_yolu, sorgu_detayi, sorgu_kaydet,
-                yeniden_ara)
+from vt import (VERI, VtHatasi, gecmis_sorgular, resim_yolu, rrf_sorgu_kaydet, sorgu_detayi,
+                sorgu_kaydet, yeniden_ara)
 from bilesenler import (MODEL_ADLARI, SIRALAMALAR, filtre_ozeti, sirala, kotu_huylu_ozeti,
                         sonuc_karti, ilgi_kutusu, ilgi_hatasi_goster, geri_bildirim_formu,
                         sonuc_tablosu, disa_aktar)
@@ -60,11 +60,19 @@ if st.button("Bu aramayı yeniden çalıştır"):
     try:
         # Kayitli surumun deposu (pgvector ya da Qdrant) ve kayitli sorgu vektoru kullanilir
         sonuc = yeniden_ara(None, sorgu_id, hekim["id"])
-        yeni_id = sorgu_kaydet(None, hekim["id"], sonuc["model"], sonuc["filtre"], sonuc["sonuclar"],
-                               sonuc["yanit_suresi_ms"], sonuc["k"],
-                               sorgu_vektoru=sonuc.get("vektor"),
-                               kaynak_goruntu_id=sonuc["kaynak_goruntu_id"],
-                               surum=sonuc["surum"], gruplu=sonuc["gruplu"])
+        if sonuc["model"] == "rrf":         # iki vektor, ayni RRF sabiti ve aday sayisi
+            yeni_id = rrf_sorgu_kaydet(None, hekim["id"], sonuc["filtre"], sonuc["sonuclar"],
+                                       sonuc["yanit_suresi_ms"], sonuc["k"], sonuc["clip_vektoru"],
+                                       sonuc["biomedclip_vektoru"],
+                                       kaynak_goruntu_id=sonuc["kaynak_goruntu_id"],
+                                       rrf_k=sonuc["rrf_k"], aday_sayisi=sonuc["aday_sayisi"],
+                                       gruplu=sonuc["gruplu"], surum=sonuc["surum"])
+        else:
+            yeni_id = sorgu_kaydet(None, hekim["id"], sonuc["model"], sonuc["filtre"],
+                                   sonuc["sonuclar"], sonuc["yanit_suresi_ms"], sonuc["k"],
+                                   sorgu_vektoru=sonuc.get("vektor"),
+                                   kaynak_goruntu_id=sonuc["kaynak_goruntu_id"],
+                                   surum=sonuc["surum"], gruplu=sonuc["gruplu"])
     except VtHatasi as e:
         st.error(f"Arama yeniden çalıştırılamadı. {e}")
     else:

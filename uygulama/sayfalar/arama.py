@@ -1,21 +1,29 @@
+"""Benzer vaka arama (FR-01 - FR-05, FR-20 - FR-36, FR-69).
+Sorgu: yuklenen goruntu, veri setindeki bir goruntu (FR-28) ya da metin aciklamasi (FR-29).
+Model: CLIP, BiomedCLIP ya da ikisinin siralamalarinin RRF ile birlestirilmesi."""
+import json
 import logging
 import time
+from dataclasses import asdict
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-import json
-from dataclasses import asdict
+
+from bilesenler import (SIRALAMALAR, MODEL_ADLARI, disa_aktar, geri_bildirim_formu,
+                        ilgi_hatasi_goster, ilgi_kutusu, kotu_huylu_ozeti, sirala, sonuc_karti,
+                        sonuc_tablosu)
+from goruntu_isleme.kalite import GoruntuHatasi, denetle
 from kimlik import rol_gerekli
-from vt import (VERI, Filtre, VtHatasi, ara, asil_goruntu, kayitli_vektor, secenekler,
-                sorgu_detayi, sorgu_kaydet, uygulama_baglantisi, vektor_veritabani_oku,
-                veri_seti_kaydi, yuklenen_vektor)
-from bilesenler import (SIRALAMALAR, sirala, kotu_huylu_ozeti, sonuc_karti, ilgi_kutusu,
-                        ilgi_hatasi_goster, geri_bildirim_formu, sonuc_tablosu, disa_aktar)
-from goruntu_isleme.kalite import denetle, GoruntuHatasi
+from vt import (VERI, Filtre, VtHatasi, ara, asil_goruntu, kayitli_vektor, metinle_ara, rrf_ara,
+                rrf_sorgu_kaydet, secenekler, sorgu_detayi, sorgu_kaydet, uygulama_baglantisi,
+                vektor_veritabani_oku, veri_seti_kaydi, yuklenen_vektor)
 
 rol_gerekli("hekim")
 hekim = st.session_state["kullanici"]
 gunluk = logging.getLogger("dermasearch")
+
+KAYNAKLAR = ["Görüntü yükle", "Veri setinden seç", "Metinle ara"]
 
 
 @st.cache_data
@@ -28,7 +36,40 @@ def anlamli_alt_sinir(model):
         return round(bilgi["dogrulama"]["rastgele_ciftler_ortalama_benzerlik"], 2)
     except (FileNotFoundError, KeyError):
         return 0.0
+
+
+def kart_listesi(sonuclar):
+    """Arama sonuclarini (Sonuc ya da RrfSonuc) kart sozluklerine cevirir; 'sira' benzerlik/RRF sirasi."""
+    kartlar = []
+    for i, s in enumerate(sonuclar, start=1):
+        if hasattr(s, "rrf_skoru"):
+            kart = {**asdict(s.sonuc), "rrf_skoru": s.rrf_skoru,
+                    "clip_sirasi": s.clip_sirasi, "biomedclip_sirasi": s.biomedclip_sirasi,
+                    "clip_benzerlik": s.clip_benzerlik, "biomedclip_benzerlik": s.biomedclip_benzerlik}
+        else:
+            kart = asdict(s)
+        kart["sira"] = i
+        kartlar.append(kart)
+    return kartlar
+
+
+def sorgu_vektoru(model_adi):
+    """Veri setinden secildiyse kayitli vektor (FR-28), yuklendiyse ayni modelle uretilir (FR-02)."""
+    if kaynak_goruntu is not None:
+        vektor = kayitli_vektor(hekim["id"], kaynak_goruntu, model_adi)
+        if vektor is None:
+            raise VtHatasi("Bu görüntünün kayıtlı vektörü bulunamadı.")
+        return vektor
+    with st.spinner(f"Görüntü {MODEL_ADLARI[model_adi]} ile vektöre dönüştürülüyor "
+                    "(ilk aramada model yüklenir)..."):
+        return yuklenen_vektor(model_adi, img)
+
+
 st.title("Benzer vaka ara")
+
+# Sorgu turu once secilir: filtrelerin varsayilanlari buna gore degisir (metin aramasi)
+kaynak = st.radio("Sorgu", KAYNAKLAR, horizontal=True)
+metin_modu = kaynak == "Metinle ara"
 
 # --- Filtreler (FR-04, FR-24 - FR-27): ekranda Turkce ad, filtrede kod ---
 try:
@@ -46,37 +87,55 @@ with st.sidebar:
                             format_func=lambda kod: "Hepsi" if kod is None else cins[kod])
     bolge = st.selectbox("Anatomik bölge", [None] + list(bolg),
                          format_func=lambda kod: "Hepsi" if kod is None else bolg[kod])
-    yalniz_bilinen = st.checkbox("Yalnızca teşhisi bilinen vakalar")
+    # Metin aramasinda varsayilan acik (Berra): teshissiz vakalar metinle eslesmede gurultu yaratir
+    yalniz_bilinen = st.checkbox("Yalnızca teşhisi bilinen vakalar", value=metin_modu,
+                                 key=f"yalniz_bilinen_{'metin' if metin_modu else 'goruntu'}")
     teshisler = st.multiselect("Yalnızca şu teşhisler", list(tesh),
                                format_func=lambda kod: tesh[kod], placeholder="Seçiniz")
     k = st.radio("Sonuç sayısı", [5, 10, 20], index=1, horizontal=True)
-    model = st.selectbox("Model", ["clip", "biomedclip"])
-    alt = anlamli_alt_sinir(model)
-    esik = st.slider("En düşük benzerlik", alt, 1.0, alt, 0.01,
-                     key=f"esik_{model}",
-                     help=f"Rastgele iki görüntünün ortalama benzerliği bu modelde {alt:.2f}; "
-                          "bunun altındaki skorlar anlamlı bir benzerlik göstermez.")
-    if alt == 0.0:
-        st.caption("Model bilgi dosyası bulunamadı (veri/vektorler/), eşik 0'dan başlıyor.")
+    if metin_modu:
+        model = "clip"
+        st.caption("Metin araması yalnızca CLIP modeliyle yapılır.")
+    else:
+        model = st.selectbox("Model", list(MODEL_ADLARI), format_func=MODEL_ADLARI.get,
+                             help="RRF: iki modelin sıralamaları birleştirilir; iki modelin de üst "
+                                  "sıralarda bulduğu vakalar öne çıkar.")
+    if metin_modu or model == "rrf":
+        # Metin-gorsel benzerlikleri gorsel-gorsel olceginde degil; RRF'de iki modelin olcegi farkli
+        esik = None
+        st.caption("Bu aramada en düşük benzerlik eşiği uygulanmaz.")
+    else:
+        alt = anlamli_alt_sinir(model)
+        esik = st.slider("En düşük benzerlik", alt, 1.0, alt, 0.01,
+                         key=f"esik_{model}",
+                         help=f"Rastgele iki görüntünün ortalama benzerliği bu modelde {alt:.2f}; "
+                              "bunun altındaki skorlar anlamlı bir benzerlik göstermez.")
+        if alt == 0.0:
+            st.caption("Model bilgi dosyası bulunamadı (veri/vektorler/), eşik 0'dan başlıyor.")
 
-# --- Görüntü yükleme (FR-01, FR-20, FR-21, FR-23, NFR-27) ---
-# Sorgu goruntusu: yuklenen dosya (FR-01) ya da veri setindeki bir goruntunun kimligi (FR-28)
-kaynak = st.radio("Sorgu görüntüsü", ["Görüntü yükle", "Veri setinden seç"], horizontal=True)
+# --- Sorgu girisi (FR-01, FR-20, FR-21, FR-23, FR-28, FR-29, NFR-27) ---
 img = None                  # sorgu goruntusu (yuklenen resim ya da veri setindeki dosyanin yolu)
 kaynak_goruntu = None       # veri setinden secildiyse goruntu kimligi
+metin = ""
 haric_lezyon = haric_hasta = None
 
 if kaynak == "Görüntü yükle":
     dosya = st.file_uploader("Lezyon görüntüsü (JPG/PNG, en fazla 10 MB)", type=["jpg", "jpeg", "png"])
     sorgu_anahtari = None if dosya is None else dosya.file_id
-else:
+elif kaynak == "Veri setinden seç":
     secilen = st.text_input("Görüntü kimliği", placeholder="ör. ISIC_0015719").strip()
     sorgu_anahtari = f"veri:{secilen}" if secilen else None
+else:
+    metin = st.text_input("Aradığınız görüntüyü tarif edin",
+                          placeholder="ör. 'melanomun dermoskopi görüntüsü'").strip()
+    st.caption("Kısa anahtar kelimeler yerine tam bir cümle yazın. Metin aramaları geçmişe "
+               "kaydedilmez.")
+    sorgu_anahtari = f"metin:{metin}" if metin else None
 
-# Sorgu goruntusu degisince ya da kaldirilinca eski sonuclari sil
+# Sorgu degisince ya da kaldirilinca eski sonuclari sil
 if st.session_state.get("son_dosya") != sorgu_anahtari:
-    st.session_state.pop("sonuclar", None)
-    st.session_state.pop("sorgu_id", None)
+    for anahtar in ("sonuclar", "sorgu_id", "kaydedilmez"):
+        st.session_state.pop(anahtar, None)
     st.session_state["son_dosya"] = sorgu_anahtari
 
 if kaynak == "Görüntü yükle" and dosya is not None:
@@ -102,6 +161,15 @@ elif kaynak == "Veri setinden seç" and secilen:
     except VtHatasi as e:
         st.error(str(e))
         st.stop()
+    if gecilen:
+        st.info(f"{secilen_kimlik} görüntüsü veri setinde {kimlik} görüntüsünün kopyası olarak "
+                f"işaretli; arama asıl görüntüyle ({kimlik}) yapıldı.")
+    if kayit["kopya_mi"]:
+        # Asil goruntuye ulasilamadi: aramada asil goruntu 1,00 benzerlikle ilk sonuc olurdu
+        st.error("Bu görüntü veri setinde kopya olarak işaretli ve asıl görüntüsüne ulaşılamadı; "
+                 "yanıltıcı sonuç vermemesi için bu görüntüyle arama yapılamıyor. "
+                 "Başka bir görüntü seçin.")
+        st.stop()
     if not kayit["dosya_var"]:
         st.error("Bu görüntünün dosyası bu bilgisayarda bulunamadı.")
         st.stop()
@@ -112,91 +180,89 @@ elif kaynak == "Veri setinden seç" and secilen:
     haric_lezyon = kayit["lezyon_id"]
     haric_hasta = kayit["hasta_id"]       # HAM10000'de hasta kimligi yok (None)
     st.caption("Aynı lezyonun ve aynı hastanın diğer görüntüleri sonuçlara dahil edilmez.")
-    if gecilen:
-        st.info(f"{secilen_kimlik} görüntüsü veri setinde {kimlik} görüntüsünün kopyası olarak "
-                f"işaretli; arama asıl görüntüyle ({kimlik}) yapıldı.")
-    if kayit["kopya_mi"]:
-        # Asil goruntuye ulasilamadi: aramada asil goruntu 1,00 benzerlikle ilk sonuc olurdu
-        st.error("Bu görüntü veri setinde kopya olarak işaretli ve asıl görüntüsüne ulaşılamadı; "
-                 "yanıltıcı sonuç vermemesi için bu görüntüyle arama yapılamıyor. "
-                 "Başka bir görüntü seçin.")
-        st.stop()
 
 if img is not None:
     st.image(img, caption=f"Sorgu görüntüsü{' · ' + kaynak_goruntu if kaynak_goruntu else ''}",
              width=220)
 
-    if st.button("Ara", type="primary"):
-        # FR-69: yoneticinin sectigi veritabani her aramada yeniden okunur
+if (img is not None or metin) and st.button("Ara", type="primary"):
+    # FR-69: yoneticinin sectigi veritabani her aramada yeniden okunur
+    try:
+        with uygulama_baglantisi(hekim["id"], "hekim") as baglanti:
+            surum = vektor_veritabani_oku(baglanti)
+    except VtHatasi as e:
+        st.error(str(e))
+        st.stop()
+    filtre = Filtre(
+        yas_min=yas[0] if yas_acik else None,
+        yas_max=yas[1] if yas_acik else None,
+        cinsiyet=cinsiyet,
+        bolge=bolge,
+        teshisler=teshisler,
+        yalniz_bilinen=yalniz_bilinen,
+        min_benzerlik=esik,
+        haric_lezyon=haric_lezyon,
+        haric_hasta=haric_hasta,
+    )
+    try:
+        if metin_modu:
+            t0 = time.perf_counter()
+            with st.spinner("Metin vektöre dönüştürülüp aranıyor (ilk aramada model yüklenir)..."):
+                sonuclar = metinle_ara(hekim["id"], surum, metin, k, filtre)
+            sure_ms = (time.perf_counter() - t0) * 1000
+        elif model == "rrf":
+            clip_v, biomed_v = sorgu_vektoru("clip"), sorgu_vektoru("biomedclip")
+            t0 = time.perf_counter()
+            sonuclar = rrf_ara(hekim["id"], surum, clip_v, biomed_v, k, filtre)
+            sure_ms = (time.perf_counter() - t0) * 1000
+        else:
+            vektor = sorgu_vektoru(model)
+            t0 = time.perf_counter()
+            sonuclar = ara(hekim["id"], surum, vektor, model, k, filtre)
+            sure_ms = (time.perf_counter() - t0) * 1000
+    except VtHatasi as e:
+        st.error(str(e))
+        st.stop()
+    except Exception as e:          # model yuklenemedi (paket/indirme sorunu)
+        gunluk.error("sorgu vektoru uretilemedi (%s)", type(e).__name__)
+        st.error("Sorgu vektöre dönüştürülemedi. Model yüklenemedi; internet bağlantısını ve "
+                 "kurulu paketleri kontrol edin.")
+        st.stop()
+
+    st.session_state["sonuclar"] = kart_listesi(sonuclar)
+    st.session_state["sure_ms"] = sure_ms
+    st.session_state["surum"] = surum
+    st.session_state["sorgu_modeli"] = model
+    st.session_state["kaydedilmez"] = metin_modu
+    # Arama ve sonuclari kaydedilir (gecmis, geri bildirim ve paylasim bu kayda baglanir).
+    # Metin sorgulari kaydedilmez: sorgu tablosunda metin sorgusu icin alan yok.
+    st.session_state["sorgu_id"] = None
+    if not metin_modu:
         try:
-            with uygulama_baglantisi(hekim["id"], "hekim") as baglanti:
-                surum = vektor_veritabani_oku(baglanti)
-        except VtHatasi as e:
-            st.error(str(e))
-            st.stop()
-        # Sorgu vektoru: veri setinden secildiyse kayitli vektor (FR-28), yuklendiyse ayni
-        # modelle uretilir (FR-02). Model ilk kullanimda indirilip yuklenir.
-        try:
-            if kaynak_goruntu is not None:
-                vektor = kayitli_vektor(hekim["id"], kaynak_goruntu, model)
+            if model == "rrf":
+                st.session_state["sorgu_id"] = rrf_sorgu_kaydet(
+                    None, hekim["id"], filtre, sonuclar, sure_ms, k, clip_v, biomed_v,
+                    kaynak_goruntu_id=kaynak_goruntu, surum=surum)
             else:
-                with st.spinner("Görüntü vektöre dönüştürülüyor (ilk aramada model yüklenir)..."):
-                    vektor = yuklenen_vektor(model, img)
-        except VtHatasi as e:
-            st.error(str(e))
-            st.stop()
-        except Exception as e:      # model yuklenemedi (paket/indirme sorunu)
-            gunluk.error("sorgu vektoru uretilemedi (%s)", type(e).__name__)
-            st.error("Görüntü vektöre dönüştürülemedi. Model yüklenemedi; internet bağlantısını ve "
-                     "kurulu paketleri kontrol edin.")
-            st.stop()
-        if vektor is None:
-            st.error("Bu görüntünün kayıtlı vektörü bulunamadı.")
-            st.stop()
-        filtre = Filtre(
-            yas_min=yas[0] if yas_acik else None,
-            yas_max=yas[1] if yas_acik else None,
-            cinsiyet=cinsiyet,
-            bolge=bolge,
-            teshisler=teshisler,
-            yalniz_bilinen=yalniz_bilinen,
-            min_benzerlik=esik,
-            haric_lezyon=haric_lezyon,
-            haric_hasta=haric_hasta,
-        )
-        t0 = time.perf_counter()
-        try:
-            sonuclar = ara(hekim["id"], surum, vektor, model, k, filtre)   # FR-69: secili veritabani
-        except VtHatasi as e:
-            st.error(str(e))
-            st.stop()
-        sure_ms = (time.perf_counter() - t0) * 1000
-        st.session_state["sonuclar"] = sonuclar
-        st.session_state["sure_ms"] = sure_ms
-        st.session_state["surum"] = surum
-        # Arama ve sonuclari kaydedilir (gecmis, geri bildirim ve paylasim bu kayda baglanir)
-        try:
-            st.session_state["sorgu_id"] = sorgu_kaydet(None, hekim["id"], model, filtre,
-                                                        sonuclar, sure_ms, k,
-                                                        sorgu_vektoru=vektor,
-                                                        kaynak_goruntu_id=kaynak_goruntu,
-                                                        surum=surum)
+                st.session_state["sorgu_id"] = sorgu_kaydet(
+                    None, hekim["id"], model, filtre, sonuclar, sure_ms, k, sorgu_vektoru=vektor,
+                    kaynak_goruntu_id=kaynak_goruntu, surum=surum)
         except (ValueError, PermissionError, VtHatasi):
             gunluk.warning("arama kaydedilemedi")
-            st.session_state["sorgu_id"] = None
 
 # --- Sonuçlar (FR-03, FR-05, FR-30, FR-31, FR-33, FR-35, NFR-08) ---
-sonuclar = st.session_state.get("sonuclar")
-if sonuclar is not None:
+kartlar = st.session_state.get("sonuclar")
+if kartlar is not None:
     st.warning("Bu sistem teşhis koymaz, karar destek amaçlıdır.")
-    st.caption(f"Yanıt süresi: {st.session_state['sure_ms']:.0f} ms · {len(sonuclar)} sonuç · "
+    st.caption(f"Yanıt süresi: {st.session_state['sure_ms']:.0f} ms · {len(kartlar)} sonuç · "
+               f"model: {MODEL_ADLARI.get(st.session_state.get('sorgu_modeli'), '?')} · "
                f"veritabanı: {st.session_state.get('surum', 'pgvector')}")
 
-    if not sonuclar:
+    if not kartlar:
         st.info("Filtrelere uyan sonuç bulunamadı. Filtreleri genişletmeyi deneyin.")
         st.stop()
 
-    df = pd.DataFrame([asdict(s) for s in sonuclar])
+    df = pd.DataFrame(kartlar)
     dagilim = df.groupby(["teshis", "kotu_huylu"]).size().reset_index(name="sayı")
     dagilim["tür"] = [
         "bilinmiyor" if t == "bilinmiyor" else ("kötü huylu" if kh else "iyi huylu")
@@ -208,12 +274,14 @@ if sonuclar is not None:
         labels={"teshis": "teşhis"}, title="Benzer vakaların teşhis dağılımı"))
 
     sorgu_id = st.session_state.get("sorgu_id")
-    if sorgu_id is None:
+    if st.session_state.get("kaydedilmez"):
+        st.info("Metinle yapılan aramalar kaydedilmez; geri bildirim ve paylaşım bu arama için "
+                "kullanılamaz.")
+    elif sorgu_id is None:
         st.warning("Arama kaydedilemedi; geri bildirim ve paylaşım bu arama için kullanılamıyor.")
     ilgi_hatasi_goster()
 
     # Kartlar: benzerlik sirasi 'sira' alaninda tutulur, hekim baska bir siraya gore dizebilir (FR-30)
-    kartlar = [{**asdict(s), "sira": i} for i, s in enumerate(sonuclar, start=1)]
     kotu_huylu_ozeti(kartlar)
     secim = st.selectbox("Sırala", SIRALAMALAR, key="arama_siralama")
     sorgu_resmi = img
@@ -236,5 +304,5 @@ if sonuclar is not None:
             mevcut = None
         geri_bildirim_formu(sorgu_id, hekim["id"], mevcut)
         if st.button("Hastayla paylaş"):
-            st.session_state["paylasilacak"] = {"sorgu_id": sorgu_id, "sonuc_sayisi": len(sonuclar)}
+            st.session_state["paylasilacak"] = {"sorgu_id": sorgu_id, "sonuc_sayisi": len(kartlar)}
             st.switch_page("sayfalar/paylasim.py")

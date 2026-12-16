@@ -1,7 +1,7 @@
 # PostgreSQL ve pgvector Kurulum ve Kullanim Rehberi
 
 Hazirlayan: Nehir Mani
-Guncelleme: 16 Aralik 2026
+Guncelleme: 17 Aralik 2026
 
 ## 1. Ortam
 
@@ -46,11 +46,12 @@ gerceklestirilmistir.
 | 014 | 014_rrf_sorgu_kayitlari.sql | nehir/vaka-deposu |
 | 015 | 015_kullanici_hesap_fonksiyonlari.sql | nehir/vaka-deposu |
 | 016 | 016_sistem_ayarlari.sql | nehir/vaka-deposu |
+| 017 | 017_davetli_hasta_denetimi.sql | nehir/nihai-entegrasyon |
 
 014-016 betikleri test edilmis ve 16 Aralik 2026 tarihinde
 asil veritabanina kalici olarak uygulanmistir.
 
-001-016 betikleri izole ve bos PostgreSQL ortaminda
+001-017 betikleri izole ve bos PostgreSQL ortaminda
 basariyla test edilmistir.
 
 006 numarali betik vtys veritabani adini kullanir.
@@ -461,3 +462,42 @@ Mevcut kopya isaretleri degistirilmemistir.
 
 Qdrant ile kimlik bazinda karsilastirma icin
 Qdrant sonuc dosyasi gereklidir.
+
+
+## Guncel kurulum ve dogrulama - 17 Aralik 2026
+
+017 betigi davetli hasta hesabi olusturma denetimini ekler.
+Mevcut fonksiyon imzasi ve erisim yetkileri korunur.
+
+Yeni kurulumlarda 001-017 SQL betikleri sirayla uygulanir.
+Mevcut 001-016 kurulumunda yedek alindiktan sonra yalnizca
+017 migration betigi uygulanir.
+
+Birlesik kurulum testi:
+
+    python -m testler.kurulum_birlesik_test
+
+Test ayri bir gecici Docker konteynerinde calisir.
+Gercek vaka veritabanina veri yazmaz.
+Guncel sonuc: 109/109 SQL testi basarili.
+
+FR-49 dogrulama:
+
+    python veritabani/veri-dogrulama/ortak_veri_kontrol.py
+
+Farkli rapor konumu belirtmek icin:
+
+    python veritabani/veri-dogrulama/ortak_veri_kontrol.py --rapor dogrulama.csv
+
+Girdiler:
+- veri/ust_veri.parquet
+- goruntu_isleme/kopyalar.csv
+
+Varsayilan cikti:
+- veri/dogrulama_raporu.csv
+
+Guncel veri: 43141 goruntu, 436 kopya, 42705 kopyasiz goruntu.
+Raporlanan kaynak metadata tutarsizliklari otomatik duzeltilmez.
+
+Yedekler ve veri dosyalari Git deposuna eklenmemeli,
+bulut esitleme klasorlerinde saklanmamalidir.

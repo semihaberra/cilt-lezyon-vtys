@@ -292,3 +292,80 @@ Gercek uygulama_kimlik_giris baglantisinda:
 
 Ortak Streamlit kabul testi ve guncel ekip dallarinin
 nihai birlestirilmesi beklemektedir.
+
+
+## Nihai SQL entegrasyon testi - 17 Aralik 2026
+
+Dal: nehir/nihai-entegrasyon
+Taban commit: 00af53f (PR #26 birlestirildikten sonra)
+
+Test komutu:
+
+    python -m testler.kurulum_birlesik_test
+
+Ortam:
+- Izole ve bos PostgreSQL 17 Docker konteyneri
+- pgvector 0.8.7
+- 001-017 yerel SQL betikleri
+
+| Test | Sonuc |
+|---|---:|
+| 007 Kullanici yonetimi | 36/36 |
+| 008 Paylasim denetimi | 19/19 |
+| 008 Paylasim okuma | 18/18 |
+| 009 E-posta tetikleyicileri | 6/6 |
+| 012 Davet ve e-posta | 13/13 |
+| 015 KVKK erisimi | 14/14 |
+| 017 Davetli hasta denetimi | 3/3 |
+| Toplam | 109/109 |
+
+Kurulum sonuclari:
+- 17 SQL betigi basarili.
+- 17 tablo, 20 yabanci anahtar.
+- 12 gorunum ve 1 somutlastirilmis gorunum.
+- Gecici test konteyneri temizlendi.
+
+017 testleri:
+1. Davetli hasta hesabi icin denetim kaydi dogru.
+2. Mevcut hastayla paylasimda hesap denetimi tekrarlanmiyor.
+3. Hata durumunda hesap, paylasim, kuyruk ve denetim rollback uyumlu.
+
+### Kalici veritabanina uygulama
+
+017 migration oncesinde bulut disinda PostgreSQL yedegi alindi.
+Yedek boyutu: 215223994 bayt.
+pg_restore -l denetimi basarili.
+Bu yedek icin tam geri yukleme testi yapilmamistir.
+
+017 migration BEGIN/COMMIT ile basariyla uygulandi.
+
+| Veri | Migration sonrasi |
+|---|---:|
+| Goruntu | 43141 |
+| Kopya | 436 |
+| Vektor | 86282 |
+
+Veri sayilari korunmustur.
+
+### FR-49 metadata dogrulama
+
+| Kontrol | Sonuc |
+|---|---:|
+| ISIC2020 | 33126 |
+| HAM10000 | 10015 |
+| Toplam goruntu | 43141 |
+| Resmi ISIC kopyalari | 425 |
+| Ek kopyalar | 11 |
+| Toplam kopya | 436 |
+| Kopya olmayan goruntu | 42705 |
+| Bulunamayan kopya cifti | 0 |
+| Metadata hatasi | 10 |
+| Uyari | 1008 |
+| Sorun bulunan farkli goruntu | 857 |
+
+10 hatanin tamami kaynak metadata tutarsizliklaridir:
+9 lezyon kimligi farki ve 1 anatomik bolge farki.
+Ortak kopya isaretlemesinde uyumsuzluk raporlanmamistir.
+
+Onceki 46 Python testi ve 7 gercek baglanti kontrolu
+bu calistirmada tekrarlanmamistir. Onceki sonuclari korunur.

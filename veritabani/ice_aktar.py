@@ -33,6 +33,7 @@ import csv
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -529,13 +530,29 @@ def olasi_kopya_uyarilari(kayitlar: list, clip: np.ndarray, dsn: str) -> list[st
 # 6. Yazma
 # ---------------------------------------------------------------------------
 
+def _bash_bul() -> str:
+    """yedekle.sh'yi çalıştıracak bash'in tam yolu. Windows'ta yalnızca "bash" adı
+    verilirse işletim sistemi PATH'ten önce System32'deki WSL başlatıcısını bulur;
+    betik WSL içinde çalışır ve docker'a ulaşamaz. Bu yüzden PATH'teki bash
+    (Git Bash) tam yoluyla çağrılır; YEDEK_BASH ile elle de verilebilir."""
+    yol = os.getenv("YEDEK_BASH") or shutil.which("bash")
+    if not yol:
+        raise IceAktarmaHatasi(
+            "bash bulunamadı; komutu Git Bash içinden çalıştırın ya da YEDEK_BASH ile yolunu verin.")
+    if "system32" in yol.lower():
+        raise IceAktarmaHatasi(
+            f"bash olarak WSL başlatıcısı bulundu ({yol}); yedekle.sh Git Bash ile çalışmalı. "
+            "Git Bash'in bash.exe yolunu YEDEK_BASH ile verin.")
+    return yol
+
+
 def yedek_al(konteyner: str, veritabani: str) -> None:
     if not YEDEK_BETIGI.is_file():
         raise IceAktarmaHatasi(
             f"{YEDEK_BETIGI.as_posix()} bulunamadı (FR-55). "
             "Yedek alınmadan veritabanına yazılmaz (NFR-15).")
     print(f"Yedek alınıyor: {konteyner} / {veritabani}")
-    if subprocess.run(["bash", YEDEK_BETIGI.as_posix(), konteyner, veritabani]).returncode != 0:
+    if subprocess.run([_bash_bul(), YEDEK_BETIGI.as_posix(), konteyner, veritabani]).returncode != 0:
         raise IceAktarmaHatasi("Yedek alınamadı; veritabanına yazılmadı (NFR-15).")
 
 

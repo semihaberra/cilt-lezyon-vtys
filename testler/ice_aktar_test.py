@@ -216,3 +216,10 @@ def test_xml_tekrarlanan_alan_kayit_hatasi_olur(veri):
     _, hatalar = ia.kayitlari_denetle(ia.dosya_oku(yol), durum(), veri)
     assert hatalar[0].kayit_no == 1
     assert "birden çok kez" in hatalar[0].neden
+
+
+def test_wsl_baslaticisi_bash_olarak_kullanilmaz(monkeypatch):
+    # Windows'ta "bash" adı System32'deki WSL başlatıcısına gidebilir; yedek alınamaz
+    monkeypatch.setenv("YEDEK_BASH", r"C:\Windows\System32\bash.exe")
+    with pytest.raises(ia.IceAktarmaHatasi, match="WSL"):
+        ia._bash_bul()

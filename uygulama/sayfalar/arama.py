@@ -115,9 +115,12 @@ elif kaynak == "Veri setinden seç" and secilen:
     if gecilen:
         st.info(f"{secilen_kimlik} görüntüsü veri setinde {kimlik} görüntüsünün kopyası olarak "
                 f"işaretli; arama asıl görüntüyle ({kimlik}) yapıldı.")
-    elif bool(secilen_kayit["kopya_mi"]):
-        st.warning("Bu görüntü veri setinde kopya olarak işaretli ama asıl görüntüsü bulunamadı; "
-                   "asıl görüntü sonuçlarda çıkabilir.")
+    if kayit["kopya_mi"]:
+        # Asil goruntuye ulasilamadi: aramada asil goruntu 1,00 benzerlikle ilk sonuc olurdu
+        st.error("Bu görüntü veri setinde kopya olarak işaretli ve asıl görüntüsüne ulaşılamadı; "
+                 "yanıltıcı sonuç vermemesi için bu görüntüyle arama yapılamıyor. "
+                 "Başka bir görüntü seçin.")
+        st.stop()
 
 if img is not None:
     st.image(img, caption=f"Sorgu görüntüsü{' · ' + kaynak_goruntu if kaynak_goruntu else ''}",

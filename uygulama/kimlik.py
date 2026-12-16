@@ -55,6 +55,10 @@ def google_ile_giris(google_kullanici):
         )
     if not k["aktif_mi"]:
         raise GirisHatasi(PASIF)
+    if k["rol"] == "hasta" and not k["sifre_ozeti"]:
+        # Davetli hasta once e-postadaki baglantiyla sifresini belirleyip KVKK metnini onaylamali
+        raise GirisHatasi("Hesabınız henüz etkinleştirilmemiş. Lütfen önce e-postanıza gelen davet "
+                          "bağlantısıyla şifrenizi belirleyin.")
     try:
         giris_kaydi_olustur(k["kullanici_id"], "google")
     except VtHatasi as e:

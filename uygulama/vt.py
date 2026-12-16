@@ -134,19 +134,30 @@ def _dsn(ad):
     return deger
 
 
-def _ozel_baglanti(dsn_adi):
+KIMLIK_ROLU = "uygulama_kimlik_giris"
+
+
+def _kimlik_baglantisi():
+    """Giris oncesi islemler icin dar yetkili baglanti (POSTGRES_KIMLIK_DSN).
+    .env'ye yanlislikla genis yetkili bir DSN yazilirsa baglanti kullanilmaz (Nehir #22)."""
     try:
-        return psycopg.connect(_dsn(dsn_adi), row_factory=dict_row, connect_timeout=5)
+        con = psycopg.connect(_dsn("POSTGRES_KIMLIK_DSN"), row_factory=dict_row, connect_timeout=5)
     except psycopg.Error as e:
-        gunluk.error("%s ile baglanilamadi (%s)", dsn_adi, type(e).__name__)
+        gunluk.error("kimlik baglantisi acilamadi (%s)", type(e).__name__)
         raise VtHatasi(ULASILAMIYOR) from None
+    rol = con.execute("SELECT current_user AS r").fetchone()["r"]
+    if rol != KIMLIK_ROLU:
+        con.close()
+        gunluk.error("POSTGRES_KIMLIK_DSN beklenmeyen rolle baglaniyor: %s", rol)
+        raise VtHatasi(ULASILAMIYOR)
+    return con
 
 
 # ---------------------------------------------------------------- giris (015, kimlik rolu)
 def giris_bilgisi_oku(eposta):
     """Giris oncesi: e-postanin hesabi (kullanici_id, ad_soyad, rol, aktif_mi, sifre_ozeti) ya da None."""
     try:
-        with _ozel_baglanti("POSTGRES_KIMLIK_DSN") as con:
+        with _kimlik_baglantisi() as con:
             return con.execute("SELECT * FROM giris_bilgisi_oku(%s)", (eposta,)).fetchone()
     except psycopg.Error as e:
         _kaydet("giris_bilgisi_oku", e, None)
@@ -155,7 +166,7 @@ def giris_bilgisi_oku(eposta):
 
 def giris_kaydi_olustur(kullanici_id, yontem):
     try:
-        with _ozel_baglanti("POSTGRES_KIMLIK_DSN") as con:
+        with _kimlik_baglantisi() as con:
             con.execute("SELECT giris_kaydi_olustur(%s, %s)", (kullanici_id, yontem))
     except psycopg.Error as e:
         _kaydet("giris_kaydi_olustur", e, kullanici_id)
@@ -165,12 +176,9 @@ def giris_kaydi_olustur(kullanici_id, yontem):
 # ---------------------------------------------------------------- davet (012)
 def davet_kabul(token, sifre_ozeti, kvkk_onay):
     """Giris yapilmadan cagrilir. Basariliysa kullanici_id, gecersiz/kullanilmis/suresi
-    dolmus anahtarda None. 012'de yetki 'uygulama' rolunde oldugu icin uygulama giris
-    hesabiyla baglanip o role gecilir (oturum degiskeni ayarlanmaz).
-    Nehir 015'e kimlik rolu icin yetki eklerse burada POSTGRES_KIMLIK_DSN kullanilacak."""
+    dolmus anahtarda None. 015'te yetki yalnizca kimlik rolunde (uygulama rolunden kaldirildi)."""
     try:
-        with _ozel_baglanti("POSTGRES_UYGULAMA_DSN") as con:
-            con.execute("SET LOCAL ROLE uygulama")
+        with _kimlik_baglantisi() as con:
             return con.execute("SELECT davet_kabul(%s, %s, %s) AS id",
                                (token, sifre_ozeti, kvkk_onay)).fetchone()["id"]
     except psycopg.Error as e:
@@ -278,21 +286,41 @@ def _hekim_ile(islev, hekim_id, *args, **kwargs):
 
 def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, k,
                  sorgu_vektoru=None, kaynak_goruntu_id=None, surum="pgvector", gruplu=False):
-    """pgvector: sorgu vektoru PostgreSQL'e yazilir. Qdrant: PostgreSQL'e NULL yazilir,
-    vektor Qdrant'taki sorgu_vektorleri koleksiyonuna ayni sorgu_id ile yazilir (rehber 15)."""
-    sorgu_id = _hekim_ile(_kayit.sorgu_kaydet, hekim_id, hekim_id, model, filtre, sonuclar,
-                          yanit_suresi_ms, k,
-                          sorgu_vektoru=sorgu_vektoru if surum == "pgvector" else None,
-                          kaynak_goruntu_id=kaynak_goruntu_id, surum=surum, gruplu=gruplu)
-    if surum == "qdrant" and sorgu_vektoru is not None:
-        try:
-            _qdrant_sorgu_deposu().kaydet(sorgu_id, {model: list(map(float, sorgu_vektoru))},
-                                          kullanici_id=hekim_id, k=k)
-        except Exception as e:
-            # Kayit PostgreSQL'de var ama vektor yok: yeniden arama bu sorgu icin calismaz.
-            gunluk.warning("qdrant sorgu vektoru yazilamadi (sorgu_id=%s, %s)", sorgu_id,
-                           type(e).__name__)
-    return sorgu_id
+    """pgvector: sorgu vektoru PostgreSQL'e yazilir. Qdrant: PostgreSQL'e NULL yazilir, vektor
+    Qdrant'taki sorgu_vektorleri koleksiyonuna ayni sorgu_id ile yazilir (rehber 15).
+    Tutarlilik (rrf_kayit ile ayni yontem): Qdrant yazimi PostgreSQL islemi commit edilmeden
+    yapilir; basarisiz olursa Qdrant'taki kayit silinmeye calisilir ve PostgreSQL kaydi geri
+    alinir. Boylece vektoru olmayan bir Qdrant sorgusu gecmise dusmez."""
+    try:
+        with uygulama_baglantisi(hekim_id, "hekim") as baglanti:
+            sorgu_id = _kayit.sorgu_kaydet(
+                baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, k,
+                sorgu_vektoru=sorgu_vektoru if surum == "pgvector" else None,
+                kaynak_goruntu_id=kaynak_goruntu_id, surum=surum, gruplu=gruplu)
+            if surum == "qdrant":
+                if sorgu_vektoru is None:
+                    raise ValueError("Qdrant sorgusu icin sorgu vektoru gerekli.")
+                depo = _qdrant_sorgu_deposu()
+                try:
+                    depo.kaydet(sorgu_id, {model: [float(x) for x in sorgu_vektoru]},
+                                kullanici_id=hekim_id, k=k)
+                except Exception:
+                    try:
+                        depo.sil(sorgu_id)
+                    except Exception:
+                        gunluk.error("qdrant sorgu kaydi temizlenemedi (sorgu_id=%s)", sorgu_id)
+                    raise           # PostgreSQL islemi geri alinir
+            return sorgu_id         # with blogu biterken PostgreSQL commit edilir
+    except psycopg.Error as e:
+        _kaydet("sorgu_kaydet", e, hekim_id)
+        raise VtHatasi(kullanici_mesaji(e)) from None
+    except PermissionError:
+        raise VtHatasi(YETKISIZ) from None
+    except VtHatasi:
+        raise
+    except Exception as e:          # Qdrant yazimi ya da dogrulama hatasi
+        gunluk.warning("sorgu kaydedilemedi (%s)", type(e).__name__)
+        raise VtHatasi("Arama kaydedilemedi.") from None
 
 
 def geri_bildirim_kaydet(_baglanti, sorgu_id, hekim_id, faydali_mi, yorum=None):
@@ -357,6 +385,21 @@ def _qdrant_sorgu_deposu():
     depo = SorguDeposu()
     depo.hazirla()
     return depo
+
+
+def qdrant_hazir_mi():
+    """FR-69: Qdrant secilmeden once baglanti ve koleksiyon kontrolu (Nehir #17).
+    Donus: (hazir mi, aranabilir vaka sayisi ya da kullaniciya gosterilecek mesaj)."""
+    try:
+        sayi = vaka_deposu(None, "qdrant").say()
+    except VtHatasi as e:
+        return False, str(e)
+    except Exception as e:
+        gunluk.warning("qdrant kontrolu basarisiz (%s)", type(e).__name__)
+        return False, "Qdrant'a bağlanılamadı ya da 'vakalar' koleksiyonu yok."
+    if not sayi:
+        return False, "Qdrant'taki 'vakalar' koleksiyonu boş."
+    return True, sayi
 
 
 def _qdrant_sorgu_vektoru(sorgu_id, model):

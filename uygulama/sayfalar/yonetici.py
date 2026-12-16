@@ -7,8 +7,8 @@ import pandas as pd
 import streamlit as st
 
 from kimlik import rol_gerekli
-from vt import (AyarHatasi, VtHatasi, uygulama_baglantisi, vektor_veritabani_degistir,
-                vektor_veritabani_oku, veri_seti_ozeti)
+from vt import (AyarHatasi, VtHatasi, qdrant_hazir_mi, uygulama_baglantisi,
+                vektor_veritabani_degistir, vektor_veritabani_oku, veri_seti_ozeti)
 from sifre_kontrol import EN_AZ_SIFRE, SifreHatasi, sifre_kural_hatasi, sifre_ozetle
 from vt import KullaniciHatasi, kullanici_olustur, kullanici_durum_degistir, kullanicilari_listele
 
@@ -30,6 +30,9 @@ ozet_sekme, kullanici_sekme, model_sekme, vt_sekme, ayar_sekme = st.tabs(
 # ---------------------------------------------------------------- Veri seti ozeti (FR-56)
 # Nehir #17-3: ozet veritabanindaki guncel kayitlardan hesaplanir (parquet'ten degil)
 with ozet_sekme:
+    if st.button("Özeti yenile", help="Özet 10 dakika önbellekte tutulur; yeni kayıt eklendiyse "
+                                       "hemen güncellemek için kullanın."):
+        veri_seti_ozeti.clear()
     try:
         df = veri_seti_ozeti(yonetici["id"])
     except VtHatasi as e:
@@ -154,9 +157,23 @@ with model_sekme:
     if not yol.is_file():
         st.info("Model karşılaştırma sonucu bulunamadı (kiyaslama/sonuclar/model_karsilastirma.csv).")
     else:
-        mk = pd.read_csv(yol, sep=";")
-        genel = mk[mk["teshis"].str.startswith("Genel")].iloc[0]
-        siniflar = mk[~mk["teshis"].str.startswith("Genel")]
+        GEREKLI = {"teshis", "sorgu_sayisi", "clip_ilk10", "biomedclip_ilk10", "fark_ilk10",
+                   "clip_ilk1", "biomedclip_ilk1", "sans_duzeyi"}
+        try:
+            mk = pd.read_csv(yol, sep=";", encoding="utf-8-sig")
+            eksik = GEREKLI - set(mk.columns)
+            if eksik:
+                raise ValueError("eksik sütun: " + ", ".join(sorted(eksik)))
+            sayisal = sorted(GEREKLI - {"teshis"})
+            mk[sayisal] = mk[sayisal].apply(pd.to_numeric, errors="raise")
+            genel_satir = mk[mk["teshis"].astype(str).str.startswith("Genel")]
+            if genel_satir.empty:
+                raise ValueError("Genel satırı yok")
+        except (ValueError, TypeError, pd.errors.ParserError, UnicodeDecodeError) as e:
+            st.error(f"model_karsilastirma.csv okunamadı ya da biçimi beklenenden farklı ({e}).")
+            st.stop()
+        genel = genel_satir.iloc[0]
+        siniflar = mk[~mk["teshis"].astype(str).str.startswith("Genel")]
 
         st.markdown("Her teşhisten en fazla 50 sorgu görüntüsü için iki modelde en benzer 10 vaka "
                     "bulundu (aynı lezyon ve aynı hasta hariç; yalnızca teşhisi bilinen, kopya "
@@ -205,17 +222,33 @@ with model_sekme:
 
 
 # ---------------------------------------------------------------- Veritabani kiyaslama (FR-71)
+def csv_goster(dosya):
+    try:
+        st.dataframe(pd.read_csv(dosya, sep=None, engine="python"), hide_index=True, width="stretch")
+    except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError):
+        st.warning(f"{dosya.name} okunamadı.")
+
+
 with vt_sekme:
-    dosyalar = sorted(SONUCLAR.glob("ozet_*.csv")) if SONUCLAR.is_dir() else []
-    if not dosyalar:
-        st.info("pgvector ve Qdrant kıyaslama sonuçları burada gösterilecek. Sonuç dosyaları "
-                "(kiyaslama/sonuclar/ozet_*.csv) Şevval'in dalı birleşince eklenecek.")
-    for dosya in dosyalar:
-        st.subheader(dosya.stem.removeprefix("ozet_").replace("_", " "))
-        try:
-            st.dataframe(pd.read_csv(dosya, sep=None, engine="python"), hide_index=True, width="stretch")
-        except (pd.errors.ParserError, UnicodeDecodeError):
-            st.warning(f"{dosya.name} okunamadı.")
+    var = SONUCLAR.is_dir()
+    # Nihai sonuclar: gercek veriden ayrilan holdout sorgulariyla (ozet_*holdout*.csv)
+    nihai = sorted(SONUCLAR.glob("ozet_*holdout*.csv")) if var else []
+    # On deneyler: gercek vektorler gelmeden once yapay/rastgele veriyle yapilan olcumler
+    on_deney = sorted(d for d in SONUCLAR.glob("kiyaslama_*.csv")
+                      if "holdout" not in d.name) if var else []
+    if not nihai and not on_deney:
+        st.info("pgvector ve Qdrant kıyaslama sonuçları bulunamadı (kiyaslama/sonuclar/).")
+    if nihai:
+        st.subheader("Nihai kıyaslama (gerçek veri, holdout sorguları)")
+        for dosya in nihai:
+            st.markdown(f"**{dosya.stem.removeprefix('ozet_').replace('_', ' ')}**")
+            csv_goster(dosya)
+    if on_deney:
+        with st.expander("Ön deneyler (gerçek vektörlerden önce, yapay veriyle)"):
+            st.caption("Bu ölçümler yöntemi denemek içindir; nihai karşılaştırma yukarıdadır.")
+            for dosya in on_deney:
+                st.markdown(f"**{dosya.stem.removeprefix('kiyaslama_').replace('_', ' ')}**")
+                csv_goster(dosya)
 
 
 # ---------------------------------------------------------------- Arama veritabani (FR-69)
@@ -237,6 +270,12 @@ with ayar_sekme:
         secim = st.radio("Veritabanı", list(SURUM_ADLARI), index=list(SURUM_ADLARI).index(mevcut),
                          format_func=SURUM_ADLARI.get, horizontal=True, key="ayar_surum")
         if st.button("Kaydet", disabled=secim == mevcut, key="ayar_kaydet"):
+            if secim == "qdrant":
+                hazir, bilgi = qdrant_hazir_mi()
+                if not hazir:
+                    st.error(f"Qdrant seçilemedi: {bilgi} Aramalar {SURUM_ADLARI[mevcut]} ile "
+                             "yapılmaya devam ediyor.")
+                    st.stop()
             try:
                 with uygulama_baglantisi(yonetici["id"], "yonetici") as baglanti:
                     vektor_veritabani_degistir(baglanti, secim)

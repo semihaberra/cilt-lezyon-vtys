@@ -62,8 +62,9 @@ _ONCE_GELENLER = {" ": -2, "/": -1}     # kelime arasi harflerden once: "akne" <
 
 def _turkce_anahtar(metin):
     # Turkce harfleri dogru sirada dizmek icin (c, ç, d ... s, ş, t ...)
+    kucuk = metin.replace("I", "ı").replace("İ", "i").lower()    # Python: "I".lower() == "i"
     return [_ONCE_GELENLER.get(h, _ALFABE.index(h) if h in _ALFABE else 100 + ord(h))
-            for h in metin.lower()]
+            for h in kucuk]
 
 
 def yas_yok(yas):

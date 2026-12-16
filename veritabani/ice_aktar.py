@@ -360,7 +360,7 @@ def kayitlari_denetle(ham_kayitlar: list, durum: VeritabaniDurumu,
                 if not _tam_yol(veri_klasoru, yol).is_file():
                     sorun.append(f"görüntü dosyası bulunamadı: veri/{yol}")
                 if yol in durum.mevcut_yollar:
-                    sorun.append("bu dosya yolu veritabanında başka bir görüntüye ait")
+                                        sorun.append("bu dosya yolu veritabanında zaten kayıtlı")
                 if yol in ilk_yol:
                     sorun.append(f"aynı dosya_yolu {ilk_yol[yol]}. kayıtta da var")
                 else:

@@ -95,7 +95,7 @@ def test_veritabaninda_olan_goruntu_reddedilir(veri):
 
 def test_veritabaninda_olan_dosya_yolu_reddedilir(veri):
     _, hatalar = denetle([kayit()], veri, mevcut_yollar={"yeni/a.jpg"})
-    assert "başka bir görüntüye ait" in hatalar[0].neden
+    assert "zaten kayıtlı" in hatalar[0].neden
 
 
 def test_dosyada_tekrarlanan_kimlik_ikinci_kayitta_raporlanir(veri):

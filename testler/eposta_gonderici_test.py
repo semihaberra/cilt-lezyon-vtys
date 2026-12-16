@@ -11,6 +11,9 @@ Gerekenler (.env):
 012 kurulu olmalı. Kuyrukta test dışı bekleyen kayıt varsa veritabanı
 testleri atlanır (o kayıtlara dokunulmasın diye).
 
+davet_kabul'ü çağıran rol kuruluma göre seçilir: 015 kuruluysa
+uygulama_kimlik_giris (015 yetkiyi bu role taşır), değilse uygulama.
+
 Çalıştırma (proje kök klasöründen):
     python -m pytest testler/eposta_gonderici_test.py -v
 """
@@ -23,6 +26,7 @@ import smtplib
 
 import psycopg
 import pytest
+from psycopg import sql
 from psycopg.rows import dict_row
 from dotenv import load_dotenv
 
@@ -140,6 +144,14 @@ def ozet_oku(con, kid):
     ).fetchone()["davet_token_ozeti"]
 
 
+def davet_rolu(con):
+    """davet_kabul'ü çağırabilen rol: 015 kuruluysa uygulama_kimlik_giris, değilse uygulama."""
+    var = con.execute(
+        "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'uygulama_kimlik_giris') AS var"
+    ).fetchone()["var"]
+    return "uygulama_kimlik_giris" if var else "uygulama"
+
+
 BEKLIYOR_0 = {"durum": "bekliyor", "deneme_sayisi": 0}
 
 
@@ -196,7 +208,8 @@ def test_basarili_davet_ve_anahtarin_davet_kabulde_gecerli_olmasi(temiz, ayarlar
     assert hashlib.sha256(anahtar.encode()).hexdigest() == ozet_oku(temiz, 9901)
 
     # Python'da üretilen anahtar, SQL'deki davet_kabul ile kabul edilmeli
-    temiz.execute("SET ROLE uygulama")
+    # (şifre belirleme sayfasının kullanacağı rolle)
+    temiz.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(davet_rolu(temiz))))
     try:
         kid = temiz.execute(
             "SELECT public.davet_kabul(%s, %s, TRUE) AS kid",

@@ -5,6 +5,7 @@
 psycopg[binary]
 pgvector
 qdrant-client
+tenacity
 
 # Vektör üretimi (CLIP ve BiomedCLIP)
 # Sürümler sabit: vektörler bu sürümlerle üretildi (FR-02)

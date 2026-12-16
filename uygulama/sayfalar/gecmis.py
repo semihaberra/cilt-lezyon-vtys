@@ -6,7 +6,7 @@ import streamlit as st
 from kimlik import rol_gerekli
 from vt import (VERI, VtHatasi, gecmis_sorgular, resim_yolu, rrf_sorgu_kaydet, sorgu_detayi,
                 sorgu_kaydet, yeniden_ara)
-from bilesenler import (MODEL_ADLARI, SIRALAMALAR, filtre_ozeti, sirala, kotu_huylu_ozeti,
+from bilesenler import (MODEL_ADLARI, yerel, SIRALAMALAR, filtre_ozeti, sirala, kotu_huylu_ozeti,
                         sonuc_karti, ilgi_kutusu, ilgi_hatasi_goster, geri_bildirim_formu,
                         sonuc_tablosu, disa_aktar)
 
@@ -30,7 +30,7 @@ if not kayitlar:
 
 tablo = pd.DataFrame([{
     "Sorgu": f"#{r['sorgu_id']}",
-    "Zaman": r["zaman"].strftime("%d.%m.%Y %H:%M"),
+    "Zaman": yerel(r["zaman"]).strftime("%d.%m.%Y %H:%M"),
     "Model": MODEL_ADLARI.get(r["filtreler"].get("model"), r["filtreler"].get("model")),
     "Sonuç": r["sonuc_sayisi"],
     "Süre (ms)": round(float(r["yanit_suresi_ms"] or 0)),

@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from kimlik import rol_gerekli
+from bilesenler import yerel
 from vt import (AyarHatasi, VtHatasi, qdrant_hazir_mi, uygulama_baglantisi,
                 vektor_veritabani_degistir, vektor_veritabani_oku, veri_seti_ozeti)
 from sifre_kontrol import EN_AZ_SIFRE, SifreHatasi, sifre_kural_hatasi, sifre_ozetle
@@ -75,7 +76,7 @@ def kullanici_bolumu(kullanicilar):
         "E-posta": k["eposta"],
         "Rol": ROLLER.get(k["rol"], k["rol"]),
         "Durum": "aktif" if k["aktif_mi"] else "pasif",
-        "Oluşturulma": k["olusturma_zamani"].strftime("%d.%m.%Y %H:%M") if k["olusturma_zamani"] else "",
+        "Oluşturulma": yerel(k["olusturma_zamani"]).strftime("%d.%m.%Y %H:%M") if k["olusturma_zamani"] else "",
     } for k in kullanicilar]), hide_index=True, width="stretch")
 
     sol, sag = st.columns(2)

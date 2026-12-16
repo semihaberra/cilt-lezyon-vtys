@@ -1,6 +1,7 @@
 """Arama ve gecmis ekranlarinin ortak parcalari: sonuc karti, ilgili vaka isareti,
 geri bildirim formu, filtre ozeti."""
 import io
+from datetime import timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -97,6 +98,18 @@ def kotu_huylu_ozeti(sonuclar):
 
 def _yas_metni(yas):
     return "yaş bilinmiyor" if yas_yok(yas) else f"{int(yas)} yaş"
+
+
+TURKIYE = timezone(timedelta(hours=3), "TSİ")     # Turkiye 2016'dan beri yaz saati uygulamiyor
+
+
+def yerel(zaman):
+    """Veritabanindaki zaman (timestamptz, UTC gelir) Turkiye saatiyle gosterilir (Berra'nin notu)."""
+    if zaman is None:
+        return None
+    if zaman.tzinfo is None:            # saat dilimi bilgisi yoksa UTC kabul edilir
+        zaman = zaman.replace(tzinfo=timezone.utc)
+    return zaman.astimezone(TURKIYE)
 
 
 def resim_goster(yer, resim, **kwargs):

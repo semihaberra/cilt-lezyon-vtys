@@ -5,6 +5,7 @@ import logging
 import streamlit as st
 
 from kimlik import rol_gerekli
+from bilesenler import yerel
 from vt import PaylasimHatasi, hasta_paylasimlari, paylasim_goruntulendi, uygulama_baglantisi
 
 rol_gerekli("hasta")
@@ -16,7 +17,7 @@ gunluk = logging.getLogger("dermasearch")
 hasta = st.session_state["kullanici"]
 
 st.title("Paylaşılan sonuçlar")
-st.warning("Bu sistem teşhis koymaz, karar destek amaçlıdır. Sorularınız için hekiminize başvurun.")
+st.warning("Bu sistem teşhis koymaz, karar destek amaçlıdır. Kesin değerlendirme için hekiminize danışınız.")   # FR-59, NFR-28
 
 try:
     with uygulama_baglantisi(hasta["id"], "hasta") as baglanti:
@@ -34,7 +35,7 @@ kaydedilenler = st.session_state.setdefault("goruntulenen_paylasimlar", set())
 
 for p in liste:
     with st.container(border=True):
-        st.markdown(f"**{p['hekim_adi']}** · {p['paylasim_zamani']:%d.%m.%Y}")
+        st.markdown(f"**{p['hekim_adi']}** · {yerel(p['paylasim_zamani']):%d.%m.%Y}")
         st.write(p["hekim_notu"] or "Hekiminiz not eklemedi.")
         if p["kontrol_onerisi"]:
             st.markdown(f"**Kontrol önerisi:** {p['kontrol_onerisi']}")

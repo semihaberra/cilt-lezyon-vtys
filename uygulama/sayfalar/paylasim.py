@@ -3,6 +3,7 @@ yaptigi paylasimlari gorur ve geri alabilir."""
 import streamlit as st
 
 from kimlik import rol_gerekli
+from bilesenler import yerel
 from vt import (PaylasimHatasi, paylasim_olustur, hekim_paylasimlari, paylasim_geri_al,
                 uygulama_baglantisi)
 
@@ -70,7 +71,7 @@ for p in liste:
         sol, sag = st.columns([5, 1])
         durum = "aktif" if p["aktif_mi"] else ":gray[geri alındı]"
         sol.markdown(f"**{p['hasta_eposta']}** · Sorgu #{p['sorgu_id']} · "
-                     f"{p['paylasim_zamani']:%d.%m.%Y %H:%M} · {durum}")
+                     f"{yerel(p['paylasim_zamani']):%d.%m.%Y %H:%M} · {durum}")
         sol.caption(f"Kontrol önerisi: {p['kontrol_onerisi'] or '-'}")
         if p["hekim_notu"]:
             sol.write(p["hekim_notu"])

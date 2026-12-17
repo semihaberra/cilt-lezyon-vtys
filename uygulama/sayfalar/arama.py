@@ -258,6 +258,9 @@ if kartlar is not None:
                f"model: {MODEL_ADLARI.get(st.session_state.get('sorgu_modeli'), '?')} · "
                f"veritabanı: {st.session_state.get('surum', 'pgvector')}")
 
+    sorgu_id = st.session_state.get("sorgu_id")
+    if sorgu_id is None:            # sifir sonuclu aramada da gorunsun (Nehir #34)
+        st.warning("Arama kaydedilemedi; geri bildirim ve paylaşım bu arama için kullanılamıyor.")
     if not kartlar:
         st.info("Filtrelere uyan sonuç bulunamadı. Filtreleri genişletmeyi deneyin.")
         st.stop()
@@ -273,9 +276,6 @@ if kartlar is not None:
         color_discrete_map={"kötü huylu": "#d62728", "iyi huylu": "#1f77b4", "bilinmiyor": "lightgray"},
         labels={"teshis": "teşhis"}, title="Benzer vakaların teşhis dağılımı"))
 
-    sorgu_id = st.session_state.get("sorgu_id")
-    if sorgu_id is None:
-        st.warning("Arama kaydedilemedi; geri bildirim ve paylaşım bu arama için kullanılamıyor.")
     ilgi_hatasi_goster()
 
     # Kartlar: benzerlik sirasi 'sira' alaninda tutulur, hekim baska bir siraya gore dizebilir (FR-30)

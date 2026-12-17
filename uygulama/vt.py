@@ -125,8 +125,14 @@ def uygulama_baglantisi(kullanici_id, rol):
         gunluk.error("uygulama baglantisi acilamadi (%s)", type(e).__name__)
         raise VtHatasi(ULASILAMIYOR) from None
     baglanti._dermasearch_kullanici = kullanici_id
-    with baglanti:
-        yield baglanti
+    try:
+        with baglanti:
+            yield baglanti
+    except psycopg.Error as e:
+        # Blok icinde yakalanmamis ya da blok biterken (commit) olusan veritabani hatasi:
+        # ham ayrinti gosterilmez, hata kaydina yazilir (Nehir #34-2)
+        _kaydet("uygulama_baglantisi", e, kullanici_id)
+        raise VtHatasi(kullanici_mesaji(e)) from None
 
 
 def _dsn(ad):
@@ -148,10 +154,21 @@ def _kimlik_baglantisi():
     except psycopg.Error as e:
         gunluk.error("kimlik baglantisi acilamadi (%s)", type(e).__name__)
         raise VtHatasi(ULASILAMIYOR) from None
-    rol = con.execute("SELECT current_user AS r").fetchone()["r"]
-    if rol != KIMLIK_ROLU:
-        con.close()
-        gunluk.error("POSTGRES_KIMLIK_DSN beklenmeyen rolle baglaniyor: %s", rol)
+    # oturum.py'deki uygulama baglantisi kontroluyle ayni: oturum ve gecerli rol kimlik rolu olmali,
+    # genis yetkili (superuser, RLS atlayan, rol/veritabani olusturan) bir hesap kabul edilmez
+    try:
+        r = con.execute("""
+            SELECT session_user AS oturum, current_user AS gecerli, r.rolsuper, r.rolbypassrls,
+                   r.rolcreatedb, r.rolcreaterole, r.rolreplication
+            FROM pg_catalog.pg_roles r WHERE r.rolname = session_user""").fetchone()
+        uygun = (r is not None and r["oturum"] == KIMLIK_ROLU and r["gecerli"] == KIMLIK_ROLU
+                 and not any((r["rolsuper"], r["rolbypassrls"], r["rolcreatedb"],
+                              r["rolcreaterole"], r["rolreplication"])))
+    except psycopg.Error:
+        uygun = False
+    if not uygun:
+        con.close()                     # kontrol basarisizsa baglanti her durumda kapatilir
+        gunluk.error("POSTGRES_KIMLIK_DSN kisitli kimlik rolune baglanmiyor")
         raise VtHatasi(ULASILAMIYOR)
     return con
 
@@ -289,17 +306,53 @@ def _hekim_ile(islev, hekim_id, *args, **kwargs):
         raise VtHatasi(YETKISIZ) from None
 
 
+def _commit_et(baglanti, qdrant_yazilan):
+    """Qdrant'a yazilmis bir sorgunun PostgreSQL islemini acikca commit eder (normal ve RRF ayni).
+    Commit sirasinda baglanti koparsa sonuc belirsizdir: Qdrant kaydi korunur (None dondurulur ki
+    silinmesin), sorgu_id gunluge yazilir. Diger commit hatalarinda islem kesin geri alinmistir."""
+    try:
+        baglanti.commit()
+    except (psycopg.OperationalError, psycopg.InterfaceError):
+        if qdrant_yazilan is not None:
+            gunluk.error("sorgu kaydinin commit sonucu belirsiz; qdrant kaydi korundu, "
+                         "sorgu_tutarliligi ile kontrol edilmeli (sorgu_id=%s)", qdrant_yazilan)
+        raise _BelirsizCommit() from None
+    return qdrant_yazilan
+
+
+class _BelirsizCommit(psycopg.OperationalError):
+    """Commit sonucu bilinmiyor; Qdrant kaydi silinmemeli."""
+
+
+def _belirsiz_mi(hata):
+    return isinstance(hata, _BelirsizCommit) or isinstance(hata.__cause__, _BelirsizCommit) \
+        or isinstance(hata.__context__, _BelirsizCommit)
+
+
+def _qdrant_temizle(sorgu_id):
+    """Yalnizca PostgreSQL islemi KESIN geri alindiginda cagrilir."""
+    if sorgu_id is None:
+        return
+    try:
+        _qdrant_sorgu_deposu().sil(sorgu_id)
+    except Exception:
+        gunluk.error("qdrant sorgu kaydi temizlenemedi (sorgu_id=%s)", sorgu_id)
+
+
 def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, k,
                  sorgu_vektoru=None, kaynak_goruntu_id=None, surum="pgvector", gruplu=False,
                  sorgu_turu="goruntu"):
     """pgvector: sorgu vektoru PostgreSQL'e yazilir. Qdrant: PostgreSQL'e NULL yazilir, vektor
     Qdrant'taki sorgu_vektorleri koleksiyonuna ayni sorgu_id ile yazilir (rehber 15).
-    Tutarlilik (rrf_kayit ile ayni yontem): Qdrant yazimi PostgreSQL islemi commit edilmeden
-    yapilir; basarisiz olursa Qdrant'taki kayit silinmeye calisilir ve PostgreSQL kaydi geri
-    alinir. Boylece vektoru olmayan bir Qdrant sorgusu gecmise dusmez.
-    Qdrant yazimi basarili olup PostgreSQL commit'i basarisiz olursa Qdrant'taki kayit da silinir
-    (Sevval #34), boylece Qdrant'ta sahipsiz sorgu vektoru kalmaz."""
-    qdrant_yazilan = None           # Qdrant'a yazilan sorgu_id (commit basarisiz olursa silinir)
+
+    Iki veritabani arasindaki tutarlilik (Nehir #34-1, rrf_kayit ile ayni yaklasim):
+    - Qdrant yazimi basarisiz olursa ya da commit oncesinde hata olursa PostgreSQL islemi KESIN
+      geri alinir; Qdrant'a yazilmis kayit varsa silinir.
+    - Commit'in kendisi kesin bir hatayla reddedilirse (ornegin kisit ihlali) islem yine geri
+      alinmistir; Qdrant kaydi silinir.
+    - Commit sirasinda baglanti koparsa sonuc BELIRSIZDIR (kayit yazilmis olabilir): Qdrant
+      kaydi silinmez, durum gunluge yazilir; sorgu_tutarliligi.py ile kontrol edilir."""
+    qdrant_yazilan = None
     try:
         with uygulama_baglantisi(hekim_id, "hekim") as baglanti:
             sorgu_id = _kayit.sorgu_kaydet(
@@ -310,32 +363,22 @@ def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, 
             if surum == "qdrant":
                 if sorgu_vektoru is None:
                     raise ValueError("Qdrant sorgusu icin sorgu vektoru gerekli.")
-                depo = _qdrant_sorgu_deposu()
-                try:
-                    depo.kaydet(sorgu_id, {model: [float(x) for x in sorgu_vektoru]},
-                                kullanici_id=hekim_id, k=k)
-                    qdrant_yazilan = sorgu_id
-                except Exception:
-                    try:
-                        depo.sil(sorgu_id)
-                    except Exception:
-                        gunluk.error("qdrant sorgu kaydi temizlenemedi (sorgu_id=%s)", sorgu_id)
-                    raise           # PostgreSQL islemi geri alinir
-            # with blogu biterken PostgreSQL commit edilir
+                _qdrant_sorgu_deposu().kaydet(
+                    sorgu_id, {model: [float(x) for x in sorgu_vektoru]},
+                    kullanici_id=hekim_id, k=k)
+                qdrant_yazilan = sorgu_id
+            qdrant_yazilan = _commit_et(baglanti, qdrant_yazilan)
         return sorgu_id
-    except psycopg.Error as e:
-        if qdrant_yazilan is not None:     # commit basarisiz: Qdrant'taki kayit da kaldirilir
-            try:
-                _qdrant_sorgu_deposu().sil(qdrant_yazilan)
-            except Exception:
-                gunluk.error("qdrant sorgu kaydi temizlenemedi (sorgu_id=%s)", qdrant_yazilan)
-        _kaydet("sorgu_kaydet", e, hekim_id)
-        raise VtHatasi(kullanici_mesaji(e)) from None
-    except PermissionError:
-        raise VtHatasi(YETKISIZ) from None
-    except VtHatasi:
-        raise
-    except Exception as e:          # Qdrant yazimi ya da dogrulama hatasi
+    except Exception as e:
+        if not _belirsiz_mi(e):
+            _qdrant_temizle(qdrant_yazilan)
+        if isinstance(e, VtHatasi):
+            raise
+        if isinstance(e, psycopg.Error):
+            _kaydet("sorgu_kaydet", e, hekim_id)
+            raise VtHatasi(kullanici_mesaji(e)) from None
+        if isinstance(e, PermissionError):
+            raise VtHatasi(YETKISIZ) from None
         gunluk.warning("sorgu kaydedilemedi (%s)", type(e).__name__)
         raise VtHatasi("Arama kaydedilemedi.") from None
 
@@ -346,23 +389,31 @@ def rrf_sorgu_kaydet(_baglanti, hekim_id, filtre, sonuclar, yanit_suresi_ms, k, 
     """RRF aramasini kaydeder (Nehir'in rrf_kayit.py'si). Qdrant'ta iki vektor sorgu_vektorleri
     koleksiyonuna yazilir; yazim basarisiz olursa PostgreSQL islemi geri alinir (rrf_kayit icinde)."""
     from veritabani.rrf_kayit import rrf_sorgu_kaydet as _rrf_kaydet
+    qdrant_yazilan = None
     try:
         with uygulama_baglantisi(hekim_id, "hekim") as baglanti:
-            return _rrf_kaydet(
+            sorgu_id = _rrf_kaydet(
                 baglanti, hekim_id, filtre, sonuclar, yanit_suresi_ms, k, clip_vektoru,
                 biomedclip_vektoru, kaynak_goruntu_id=kaynak_goruntu_id, rrf_k=rrf_k,
                 aday_sayisi=aday_sayisi, gruplu=gruplu, surum=surum,
                 qdrant_sorgu_deposu=_qdrant_sorgu_deposu() if surum == "qdrant" else None)
-    except psycopg.Error as e:
-        _kaydet("rrf_sorgu_kaydet", e, hekim_id)
-        raise VtHatasi(kullanici_mesaji(e)) from None
-    except PermissionError:
-        raise VtHatasi(YETKISIZ) from None
-    except VtHatasi:
-        raise
+            # Qdrant yazimi basarisizsa rrf_kayit kaydi kendisi siler ve hata verir; buraya
+            # gelindiyse Qdrant kaydi vardir. Commit sorgu_kaydet ile ayni kurala gore yapilir.
+            qdrant_yazilan = sorgu_id if surum == "qdrant" else None
+            qdrant_yazilan = _commit_et(baglanti, qdrant_yazilan)
+        return sorgu_id
     except Exception as e:
-        gunluk.warning("rrf sorgusu kaydedilemedi (%s)", type(e).__name__)
-        raise VtHatasi("Arama kaydedilemedi.") from None
+        if not _belirsiz_mi(e):
+            _qdrant_temizle(qdrant_yazilan)
+        if not isinstance(e, (psycopg.Error, PermissionError, VtHatasi)):
+            gunluk.warning("rrf sorgusu kaydedilemedi (%s)", type(e).__name__)
+            raise VtHatasi("Arama kaydedilemedi.") from None
+        if isinstance(e, psycopg.Error):
+            _kaydet("rrf_sorgu_kaydet", e, hekim_id)
+            raise VtHatasi(kullanici_mesaji(e)) from None
+        if isinstance(e, PermissionError):
+            raise VtHatasi(YETKISIZ) from None
+        raise
 
 
 def geri_bildirim_kaydet(_baglanti, sorgu_id, hekim_id, faydali_mi, yorum=None):
@@ -584,7 +635,8 @@ def veri_seti_ozeti(yonetici_id):
         with uygulama_baglantisi(yonetici_id, "yonetici") as b:
             satirlar = b.execute("""
                 SELECT g.goruntu_id, g.lezyon_id, l.hasta_id, g.veri_seti,
-                       t.ad AS teshis, t.teshis_id AS teshis_kod, g.kopya_mi
+                       COALESCE(t.ad, 'bilinmiyor') AS teshis,
+                       COALESCE(t.teshis_id, 'unknown') AS teshis_kod, g.kopya_mi
                 FROM goruntu g
                 JOIN lezyon l ON l.lezyon_id = g.lezyon_id
                 LEFT JOIN teshis t ON t.teshis_id = l.teshis_id""").fetchall()   # tanisiz lezyon dusmesin
@@ -593,3 +645,90 @@ def veri_seti_ozeti(yonetici_id):
         raise VtHatasi(kullanici_mesaji(e)) from None
     return pd.DataFrame(satirlar, columns=["goruntu_id", "lezyon_id", "hasta_id", "veri_seti",
                                            "teshis", "teshis_kod", "kopya_mi"])
+
+
+# ---------------------------------------------------------------- raporlar (FR-41 - FR-45)
+# 005_gorunumler.sql'deki gorunumlerle ayni mantik (kopyalar haric, bos ad 'bilinmiyor').
+# Gorunumlerde veri seti sutunu olmadigi icin ekrandaki veri seti ve "yalnizca teshisi
+# bilinenler" filtreleri parametreli sorgularla uygulanir. FR-45 dogrudan gorunumden okunur.
+_RAPOR_KOSULU = """
+    g.kopya_mi = FALSE
+    AND g.veri_seti = ANY(%(setler)s)
+    AND (NOT %(bilinen)s OR l.teshis_id <> 'unknown')"""
+
+_RAPOR_SORGULARI = {
+    # FR-41 (v_bolge_teshis_dagilimi gibi: lezyon sayisi)
+    "bolge_teshis": f"""
+        SELECT COALESCE(b.ad, 'bilinmiyor') AS "bölge", COALESCE(t.ad, 'bilinmiyor') AS "teşhis",
+               COUNT(DISTINCT l.lezyon_id) AS "lezyon",
+               ROUND(100.0 * COUNT(DISTINCT l.lezyon_id)
+                     / SUM(COUNT(DISTINCT l.lezyon_id)) OVER (PARTITION BY COALESCE(b.ad, 'bilinmiyor')), 1)
+                   AS "oran (%%)"
+        FROM goruntu g JOIN lezyon l ON l.lezyon_id = g.lezyon_id
+        LEFT JOIN anatomik_bolge b ON b.bolge_id = l.bolge_id
+        LEFT JOIN teshis t ON t.teshis_id = l.teshis_id
+        WHERE {_RAPOR_KOSULU}
+        GROUP BY 1, 2 ORDER BY 1, 3 DESC""",
+    # FR-42 (v_yas_grubu_kotu_huylu gibi: goruntu sayisi)
+    "yas_kotu_huylu": f"""
+        WITH y AS (
+            SELECT CASE WHEN g.yaklasik_yas IS NULL THEN 'bilinmiyor'
+                        WHEN g.yaklasik_yas < 20 THEN '0-19' WHEN g.yaklasik_yas < 40 THEN '20-39'
+                        WHEN g.yaklasik_yas < 60 THEN '40-59' WHEN g.yaklasik_yas < 80 THEN '60-79'
+                        ELSE '80+' END AS grup, l.kotu_huylu
+            FROM goruntu g JOIN lezyon l ON l.lezyon_id = g.lezyon_id
+            WHERE {_RAPOR_KOSULU})
+        SELECT grup AS "yaş grubu", COUNT(*) AS "görüntü",
+               COUNT(*) FILTER (WHERE kotu_huylu) AS "kötü huylu",
+               ROUND(100.0 * COUNT(*) FILTER (WHERE kotu_huylu) / NULLIF(COUNT(*), 0), 1)
+                   AS "kötü huylu oranı (%%)"
+        FROM y GROUP BY grup
+        ORDER BY CASE grup WHEN 'bilinmiyor' THEN 1 ELSE 0 END, grup""",
+    # FR-43 (v_cok_boyutlu_ozet'teki cinsiyet x teshis gibi: lezyon sayisi)
+    "cinsiyet_teshis": f"""
+        SELECT CASE g.cinsiyet_kod WHEN 'male' THEN 'erkek' WHEN 'female' THEN 'kadın'
+                    ELSE 'bilinmiyor' END AS "cinsiyet",
+               COALESCE(t.ad, 'bilinmiyor') AS "teşhis",
+               COUNT(DISTINCT l.lezyon_id) AS "lezyon",
+               ROUND(100.0 * COUNT(DISTINCT l.lezyon_id) / SUM(COUNT(DISTINCT l.lezyon_id)) OVER (
+                     PARTITION BY CASE g.cinsiyet_kod WHEN 'male' THEN 'erkek'
+                                  WHEN 'female' THEN 'kadın' ELSE 'bilinmiyor' END), 1) AS "oran (%%)"
+        FROM goruntu g JOIN lezyon l ON l.lezyon_id = g.lezyon_id
+        LEFT JOIN teshis t ON t.teshis_id = l.teshis_id
+        WHERE {_RAPOR_KOSULU}
+        GROUP BY 1, 2 ORDER BY 1, 3 DESC""",
+    # FR-44 (v_hasta_vaka_sayilari gibi: hasta basina goruntu, dagilim)
+    "hasta_basina_goruntu": f"""
+        WITH h AS (
+            SELECT l.hasta_id, COUNT(*) AS n
+            FROM goruntu g JOIN lezyon l ON l.lezyon_id = g.lezyon_id
+            WHERE {_RAPOR_KOSULU} AND l.hasta_id IS NOT NULL
+            GROUP BY l.hasta_id)
+        SELECT n AS "hasta başına görüntü", COUNT(*) AS "hasta sayısı"
+        FROM h GROUP BY n ORDER BY n""",
+    # Ekrandaki sayi notlari icin (kopyalar haric goruntu sayisi, yasi 0 kayitli goruntu)
+    "sayilar": f"""
+        SELECT COUNT(*) AS goruntu, COUNT(*) FILTER (WHERE g.yaklasik_yas = 0) AS yas_sifir
+        FROM goruntu g JOIN lezyon l ON l.lezyon_id = g.lezyon_id
+        WHERE {_RAPOR_KOSULU}""",
+}
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def rapor(kullanici_id, rol, ad, setler, yalniz_bilinen):
+    """Rapor tablosu (DataFrame). 5 dakika onbellekte; filtre degisince yeniden hesaplanir."""
+    import pandas as pd
+    with uygulama_baglantisi(kullanici_id, rol) as b:
+        if ad == "gunluk_sorgu":        # FR-45: 005/006'daki gorunum (yalnizca yonetici)
+            satirlar = b.execute("""
+                SELECT gun AS "gün", sorgu_sayisi AS "sorgu sayısı",
+                       ortalama_ms AS "ortalama (ms)", p95_ms AS "p95 (ms)"
+                FROM v_gunluk_sorgu_istatistikleri ORDER BY gun""").fetchall()
+        else:
+            satirlar = b.execute(_RAPOR_SORGULARI[ad],
+                                 {"setler": list(setler), "bilinen": bool(yalniz_bilinen)}).fetchall()
+    tablo = pd.DataFrame(satirlar)
+    for sutun in tablo.columns:         # NUMERIC -> Decimal; grafik ve disa aktarma icin sayiya cevir
+        if tablo[sutun].dtype == object and len(tablo) and type(tablo[sutun].iloc[0]).__name__ == "Decimal":
+            tablo[sutun] = tablo[sutun].astype(float)
+    return tablo

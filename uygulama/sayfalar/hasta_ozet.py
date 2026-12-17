@@ -34,17 +34,21 @@ if not liste:
 kaydedilenler = st.session_state.setdefault("goruntulenen_paylasimlar", set())
 
 for p in liste:
-    with st.container(border=True):
-        st.markdown(f"**{p['hekim_adi']}** · {yerel(p['paylasim_zamani']):%d.%m.%Y}")
-        st.write(p["hekim_notu"] or "Hekiminiz not eklemedi.")
-        if p["kontrol_onerisi"]:
-            st.markdown(f"**Kontrol önerisi:** {p['kontrol_onerisi']}")
+    # FR-67: icerik ancak goruntuleme denetim kaydi yazildiktan sonra gosterilir; kayit
+    # yazilamazsa icerik gosterilmez (her goruntuleme kayit altinda olmali, Nehir #34-4)
     if p["paylasim_id"] not in kaydedilenler:
         try:
             with uygulama_baglantisi(hasta["id"], "hasta") as baglanti:
                 paylasim_goruntulendi(baglanti, p["paylasim_id"])
             kaydedilenler.add(p["paylasim_id"])
         except PaylasimHatasi:
-            # Hasta sonucunu yine gorebilsin; bir sonraki acilista yeniden denenir. Gunluge yalnizca
-            # islem adi ve kimlik yazilir, ham hata ayrintisi ya da kisisel veri yazilmaz.
+            # Gunluge yalnizca islem adi ve kimlik yazilir, ham hata ayrintisi ya da kisisel veri yazilmaz
             gunluk.warning("paylasim_goruntuleme kaydi yazilamadi (paylasim_id=%s)", p["paylasim_id"])
+    with st.container(border=True):
+        st.markdown(f"**{p['hekim_adi']}** · {yerel(p['paylasim_zamani']):%d.%m.%Y}")
+        if p["paylasim_id"] not in kaydedilenler:
+            st.warning("Bu paylaşım şu an görüntülenemiyor. Lütfen biraz sonra sayfayı yenileyin.")
+            continue
+        st.write(p["hekim_notu"] or "Hekiminiz not eklemedi.")
+        if p["kontrol_onerisi"]:
+            st.markdown(f"**Kontrol önerisi:** {p['kontrol_onerisi']}")

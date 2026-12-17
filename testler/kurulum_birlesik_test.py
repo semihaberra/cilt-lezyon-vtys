@@ -38,38 +38,54 @@ def metin(*args):
     ).strip()
 
 
-def main():
+def migration_betikleri(sql_klasoru):
 
-    betikler = []
+    dosyalar = sorted(
+        sql_klasoru.glob("[0-9][0-9][0-9]_*.sql")
+    )
+
+    if not dosyalar:
+        raise RuntimeError("Migration dosyasi bulunamadi")
+
+    numaralar = [
+        int(dosya.name.split("_", 1)[0])
+        for dosya in dosyalar
+    ]
+
+    if len(numaralar) != len(set(numaralar)):
+        raise RuntimeError("Tekrarlanan migration numarasi var")
+
+    beklenen = list(range(1, max(numaralar) + 1))
+
+    if numaralar != beklenen:
+        eksik = sorted(set(beklenen) - set(numaralar))
+
+        raise RuntimeError(
+            f"Migration numaralari sirali degil. Eksik: {eksik}"
+        )
+
+    return [
+        (
+            numara,
+            "WORKTREE",
+            "WORKTREE",
+            dosya.as_posix(),
+            dosya.read_bytes()
+        )
+        for numara, dosya in zip(numaralar, dosyalar)
+    ]
+
+
+def main():
 
     sql_klasoru = Path("veritabani/pgvector")
 
-    for numara in range(1, 18):
+    betikler = migration_betikleri(sql_klasoru)
 
-        eslesen = sorted(
-            sql_klasoru.glob(f"{numara:03d}_*.sql")
-        )
-
-        assert len(eslesen) == 1, (
-            numara,
-            eslesen
-        )
-
-        dosya = eslesen[0]
-
-        betikler.append(
-            (
-                numara,
-                "WORKTREE",
-                "WORKTREE",
-                dosya.as_posix(),
-                dosya.read_bytes()
-            )
-        )
-
-    assert len(betikler) == 17
-
-    print("BASARILI: 001-017 SQL dosyalari bulundu")
+    print(
+        f"BASARILI: 001-{betikler[-1][0]:03d} "
+        f"SQL dosyalari bulundu ({len(betikler)} dosya)"
+    )
 
     for numara, dal, commit, dosya, icerik in betikler:
 

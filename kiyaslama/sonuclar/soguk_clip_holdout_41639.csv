@@ -1,0 +1,7 @@
+sistem,veri,n,ef_search,tekrar,ilk_sorgu_ms,ilk10_ort_ms,ilk100_ort_ms,sonraki_ort_ms,sonraki_p95_ms,acilis_s
+qdrant,clip_holdout,41639,128,1,35.36,15.7,7.68,5.33,7.51,20.1
+qdrant,clip_holdout,41639,128,2,9.16,7.15,5.88,4.35,5.47,5.6
+qdrant,clip_holdout,41639,128,3,8.09,5.12,4.36,4.31,5.4,5.6
+qdrant_int8_os3,clip_holdout,41639,128,1,8.91,4.7,4.12,3.78,4.96,4.0
+qdrant_int8_os3,clip_holdout,41639,128,2,6.4,4.32,3.82,3.76,4.74,4.0
+qdrant_int8_os3,clip_holdout,41639,128,3,10.52,4.78,4.96,3.97,5.58,4.1

@@ -29,8 +29,10 @@ Akış:
        kaydedilir, kayıtlar tek işlemle PostgreSQL'e yazılır (NFR-14). Görüntü ve
        vektör satırları ON CONFLICT olmadan eklenir: denetimden sonra aynı kimlik
        eklenmişse işlem geri alınır, var olan vektörlerin üzerine yazılmaz.
-       Yazma başarısız olursa vektör klasörü silinir (Qdrant'a yalnızca
-       PostgreSQL'e yazılmış kayıtlar gitsin; DBR-115).
+       Vektör klasörü (DBR-115): yazma geri alınırsa silinir; yazma onaylanıp
+       sonraki sayı denetimi tutmazsa korunur ve DOGRULANMADI.txt ile
+       işaretlenir. Yalnızca doğrulanmış yazmada klasöre hazir.txt yazılır;
+       Qdrant yükleyicisi yalnızca hazir.txt olan klasörleri yüklemelidir.
 Qdrant'a ekleme, kaydedilen vektör dosyasından Sürüm B yükleyicisiyle yapılır.
 
 Gerekenler (.env): POSTGRES_DSN (denetim modunda da okuma için gerekir).
@@ -79,6 +81,8 @@ MODEL_ADLARI = ("clip", "biomedclip")
 TOPLU_BOYU = 32
 KOPYA_UYARI_ESIGI = 0.99
 YEDEK_BETIGI = Path("veritabani") / "yedekleme" / "yedekle.sh"
+HAZIR_DOSYASI = "hazir.txt"                 # yalnızca doğrulanmış yazmada
+DOGRULANMADI_DOSYASI = "DOGRULANMADI.txt"   # onaylandı ama doğrulanamadı
 
 # lezyon tablosundaki sırayla (toplu_yukle ile aynı)
 LEZYON_ALANLARI = ("kotu_huylu", "hasta_id", "teshis_kod", "bolge_kod")
@@ -95,6 +99,15 @@ KIMLIK_SORGUSU = (
 
 class IceAktarmaHatasi(Exception):
     """Dosya veya ortam düzeyinde, işlemi tümüyle durduran hata."""
+
+
+class YazmaGeriAlindi(IceAktarmaHatasi):
+    """PostgreSQL işlemi geri alındı; veritabanına hiçbir kayıt yazılmadı."""
+
+
+class YazmaSonrasiDogrulamaHatasi(IceAktarmaHatasi):
+    """İşlem onaylandı ama sonraki sayı denetimi tutmadı ya da yapılamadı;
+    kayıtlar veritabanında olabilir."""
 
 
 @dataclass
@@ -709,26 +722,76 @@ def postgresqle_yaz(kayitlar: list, vektorler: dict, durum: VeritabaniDurumu, ds
         # denetimden sonra aynı kimlik eklenmişse 23505 ile tümü geri alınır.
         yuklenen = PgvectorDeposu(dsn).toplu_yukle(kayit_uret(), yalnizca_yeni=True)
     except errors.UniqueViolation:
-        raise IceAktarmaHatasi(
+        raise YazmaGeriAlindi(
             "Denetimden sonra aynı görüntü kimliğiyle başka bir kayıt eklenmiş (SQLSTATE 23505); "
             "var olan vektörlerin üzerine yazılmadı, işlem geri alındı, hiçbir kayıt "
             "yazılmadı.") from None
     except psycopg.Error as h:
-        raise IceAktarmaHatasi(
+        raise YazmaGeriAlindi(
             f"PostgreSQL hatası (SQLSTATE {h.sqlstate}); işlem geri alındı, hiçbir kayıt yazılmadı.") from None
     except ValueError as h:
-        raise IceAktarmaHatasi(f"{h}; işlem geri alındı, hiçbir kayıt yazılmadı.") from None
+        raise YazmaGeriAlindi(f"{h}; işlem geri alındı, hiçbir kayıt yazılmadı.") from None
 
+    # Buradan sonrası işlem ONAYLANDIKTAN sonra: kayıtlar veritabanında olabilir
     kimlikler = [k["goruntu_id"] for _, k in kayitlar]
-    with psycopg.connect(dsn) as con:
-        vektor_sayisi = con.execute(
-            "SELECT count(*) FROM goruntu_vektoru WHERE goruntu_id = ANY(%s)", (kimlikler,)
-        ).fetchone()[0]
+    try:
+        with psycopg.connect(dsn) as con:
+            vektor_sayisi = con.execute(
+                "SELECT count(*) FROM goruntu_vektoru WHERE goruntu_id = ANY(%s)", (kimlikler,)
+            ).fetchone()[0]
+    except psycopg.Error as h:
+        raise YazmaSonrasiDogrulamaHatasi(
+            f"Yazma onaylandı ama sonraki sayı denetimi yapılamadı (SQLSTATE {h.sqlstate}).") from None
     beklenen = len(kimlikler) * len(MODEL_ADLARI)
     if yuklenen != len(kimlikler) or vektor_sayisi != beklenen:
-        raise IceAktarmaHatasi(
-            f"Yazma sonrası sayılar tutmuyor: {yuklenen}/{len(kimlikler)} görüntü, "
+        raise YazmaSonrasiDogrulamaHatasi(
+            f"Yazma onaylandı ama sayılar tutmuyor: {yuklenen}/{len(kimlikler)} görüntü, "
             f"{vektor_sayisi}/{beklenen} vektör.")
+    return yuklenen
+
+
+def _klasoru_sil(klasor: Path) -> bool:
+    """Klasörü siler; gerçekten silindiyse True döner."""
+    try:
+        shutil.rmtree(klasor)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return not klasor.exists()
+
+
+def yaz_ve_isaretle(klasor: Path, yaz) -> int:
+    """yaz() PostgreSQL'e yazar; sonuca göre vektör klasörü (DBR-115):
+      - yazma geri alındı       -> silinir (silinemezse açıkça uyarılır)
+      - onaylandı, doğrulanmadı -> korunur, DOGRULANMADI.txt yazılır, hazir.txt yazılmaz
+      - onaylandı ve doğrulandı -> hazir.txt yazılır
+    İşaret olumludur: hazir.txt yoksa klasör Qdrant aktarımına hazır sayılmaz;
+    böylece süreç yarıda kesilse bile klasör yanlışlıkla aktarılmaz."""
+    try:
+        yuklenen = yaz()
+    except YazmaGeriAlindi:
+        if _klasoru_sil(klasor):
+            print(f"Yazma geri alındığı için vektör klasörü silindi: {klasor}")
+        else:
+            print(f"UYARI: Yazma geri alındı ama vektör klasörü silinemedi: {klasor}. "
+                  "Elle silin; içindeki vektörler Qdrant'a yüklenmemeli.")
+        raise
+    except YazmaSonrasiDogrulamaHatasi as h:
+        try:
+            (klasor / DOGRULANMADI_DOSYASI).write_text(
+                f"{datetime.now():%Y-%m-%d %H:%M:%S}\n{h}\n"
+                "Kayıtlar PostgreSQL'de olabilir. Bu klasör Qdrant'a aktarılmadan önce "
+                "veritabanıyla karşılaştırılmalıdır.\n", encoding="utf-8")
+        except OSError:
+            pass
+        print(f"UYARI: Vektör klasörü korundu ama Qdrant aktarımına hazır değil "
+              f"({HAZIR_DOSYASI} yazılmadı): {klasor}")
+        raise
+    (klasor / HAZIR_DOSYASI).write_text(
+        f"{datetime.now():%Y-%m-%d %H:%M:%S}\n"
+        f"{yuklenen} görüntü PostgreSQL'e yazıldı ve sayılar doğrulandı.\n",
+        encoding="utf-8")
     return yuklenen
 
 
@@ -817,15 +880,10 @@ def main(argv: list[str] | None = None) -> int:
     klasor = vektorleri_kaydet(gecerliler, vektorler, args.veri, args.dosya)
     print(f"Vektörler kaydedildi: {klasor}")
 
-    try:
-        yuklenen = postgresqle_yaz(gecerliler, vektorler, durum, dsn)
-    except IceAktarmaHatasi:
-        # PostgreSQL'e girmeyen vektörler Qdrant'a yüklenmesin (DBR-115)
-        shutil.rmtree(klasor, ignore_errors=True)
-        print(f"Yazılamadığı için vektör klasörü silindi: {klasor}")
-        raise
+    yuklenen = yaz_ve_isaretle(
+        klasor, lambda: postgresqle_yaz(gecerliler, vektorler, durum, dsn))
     print(f"PostgreSQL'e yazıldı: {yuklenen} görüntü, {yuklenen * len(MODEL_ADLARI)} vektör.")
-    print("Qdrant'a ekleme bu klasördeki vektör dosyalarından yapılmalı (Sürüm B yükleyicisi).")
+    print(f"Klasör Qdrant aktarımına hazır ({HAZIR_DOSYASI}); ekleme Sürüm B yükleyicisiyle yapılmalı.")
     return 0
 
 

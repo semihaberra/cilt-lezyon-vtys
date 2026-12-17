@@ -275,3 +275,57 @@ def test_wsl_baslaticisi_bash_olarak_kullanilmaz(monkeypatch):
     monkeypatch.setenv("YEDEK_BASH", r"C:\Windows\System32\bash.exe")
     with pytest.raises(ia.IceAktarmaHatasi, match="WSL"):
         ia._bash_bul()
+
+
+# --- Yazma sonucu ve vektör klasörü (DBR-115) ---------------------------------
+
+def _klasor(tmp_path):
+    k = tmp_path / "ice_aktarma" / "deneme"
+    k.mkdir(parents=True)
+    (k / "kimlikler.csv").write_text("sira,goruntu_id\n", encoding="utf-8")
+    return k
+
+
+def _hata_veren(tur):
+    def yaz():
+        raise tur("deneme")
+    return yaz
+
+
+def test_geri_alinan_yazmada_klasor_silinir(tmp_path, capsys):
+    k = _klasor(tmp_path)
+    with pytest.raises(ia.YazmaGeriAlindi):
+        ia.yaz_ve_isaretle(k, _hata_veren(ia.YazmaGeriAlindi))
+    assert not k.exists()
+    assert "silindi:" in capsys.readouterr().out
+
+
+def test_silinemeyen_klasor_icin_silindi_denmez(tmp_path, capsys, monkeypatch):
+    k = _klasor(tmp_path)
+
+    def silinemez(_yol):
+        raise PermissionError("kilitli")
+
+    monkeypatch.setattr(ia.shutil, "rmtree", silinemez)
+    with pytest.raises(ia.YazmaGeriAlindi):
+        ia.yaz_ve_isaretle(k, _hata_veren(ia.YazmaGeriAlindi))
+    cikti = capsys.readouterr().out
+    assert k.exists()
+    assert "silinemedi" in cikti
+    assert "silindi:" not in cikti
+
+
+def test_dogrulanamayan_yazmada_klasor_korunur_ama_hazir_degil(tmp_path):
+    k = _klasor(tmp_path)
+    with pytest.raises(ia.YazmaSonrasiDogrulamaHatasi):
+        ia.yaz_ve_isaretle(k, _hata_veren(ia.YazmaSonrasiDogrulamaHatasi))
+    assert (k / "kimlikler.csv").exists()
+    assert (k / ia.DOGRULANMADI_DOSYASI).exists()
+    assert not (k / ia.HAZIR_DOSYASI).exists()
+
+
+def test_dogrulanan_yazmada_klasor_hazir_isaretlenir(tmp_path):
+    k = _klasor(tmp_path)
+    assert ia.yaz_ve_isaretle(k, lambda: 3) == 3
+    assert (k / ia.HAZIR_DOSYASI).exists()
+    assert not (k / ia.DOGRULANMADI_DOSYASI).exists()

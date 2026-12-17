@@ -59,7 +59,8 @@ def sorgu_kaydet(
     sorgu_vektoru=None,
     kaynak_goruntu_id: str | None = None,
     surum: str = "pgvector",
-    gruplu: bool = False
+    gruplu: bool = False,
+    sorgu_turu: str = "goruntu"
 ) -> int:
 
     if surum not in ("pgvector", "qdrant"):
@@ -67,6 +68,18 @@ def sorgu_kaydet(
 
     if not model or not model.strip():
         raise ValueError("Model adi bos olamaz.")
+
+    # FR-08, FR-29: Ham metin saklanmaz.
+    if sorgu_turu not in ("goruntu", "metin"):
+        raise ValueError("Gecersiz sorgu turu.")
+
+    if sorgu_turu == "metin":
+
+        if model != "clip":
+            raise ValueError("Metin aramasi yalnizca CLIP ile yapilabilir.")
+
+        if kaynak_goruntu_id is not None:
+            raise ValueError("Metin sorgusunda kaynak goruntu bulunamaz.")
 
     if k <= 0:
         raise ValueError("Sonuc sayisi pozitif olmali.")
@@ -152,6 +165,7 @@ def sorgu_kaydet(
     filtreler["k"] = k
     filtreler["surum"] = surum
     filtreler["gruplu"] = gruplu
+    filtreler["sorgu_turu"] = sorgu_turu
 
     with baglanti.transaction():
 

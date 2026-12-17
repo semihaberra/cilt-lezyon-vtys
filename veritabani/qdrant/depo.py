@@ -1,5 +1,6 @@
 # NFR-32: VakaDeposu arayuzunun Qdrant uygulamasi
 # DBR-100: toplu_yukle, DBR-101: guncelle / sil, eslestirme: kimlikler / esitleme_raporu
+import math
 import os
 import uuid
 from typing import Any, Iterable
@@ -13,6 +14,7 @@ load_dotenv()
 
 VEKTOR_ADLARI = ("clip", "biomedclip")
 VEKTOR_BOYUTU = 512
+NORM_TOLERANS = 1e-3   # yukle.py ile ayni
 AD_ALANI = uuid.UUID("6f1c2a52-0000-4000-8000-000000000000")  # yukle.py ile ayni sabit
 
 
@@ -50,6 +52,11 @@ def _vektorler(vektorler: dict) -> dict:
         v = [float(x) for x in v]
         if len(v) != VEKTOR_BOYUTU:
             raise ValueError(f"{ad} vektoru {VEKTOR_BOYUTU} boyutlu olmali, {len(v)} geldi")
+        if not all(math.isfinite(x) for x in v):
+            raise ValueError(f"{ad} vektorunde NaN/sonsuz deger var")
+        norm = math.sqrt(sum(x * x for x in v))
+        if abs(norm - 1.0) > NORM_TOLERANS:
+            raise ValueError(f"{ad} vektoru birim uzunlukta olmali, norm {norm:.4f}")
         cikti[ad] = v
     return cikti
 

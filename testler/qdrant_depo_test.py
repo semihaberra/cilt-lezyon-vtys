@@ -79,6 +79,13 @@ def test_yukleme_ve_sayim():
     k = kayit(62)
     k["vektorler"]["bilinmeyen"] = birim(1)
     hata_bekle(lambda: d.toplu_yukle([k]), ValueError)
+    k = kayit(63)
+    k["vektorler"]["clip"] = [float("nan")] + [0.0] * 511
+    hata_bekle(lambda: d.toplu_yukle([k]), ValueError)                       # NaN
+    k = kayit(64)
+    k["vektorler"]["biomedclip"] = [2.0 * x for x in birim(1)]
+    hata_bekle(lambda: d.toplu_yukle([k]), ValueError)                       # birim uzunlukta degil
+    hata_bekle(lambda: d.guncelle("img1", vektorler={"clip": [0.0] * 512}), ValueError)  # sifir vektor
     print("1. yukleme/sayim/dogrulama")
 
 

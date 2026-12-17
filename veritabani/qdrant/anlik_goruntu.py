@@ -7,7 +7,8 @@
 # Baska bir Qdrant'a yukle (hedefin .env'indeki QDRANT_URL ve YAZMA anahtari gerekir):
 #     python -m veritabani.qdrant.anlik_goruntu yukle veri/yedek/<ad>.snapshot
 #     -> koleksiyon geri yuklenir, sayilar .json ile karsilastirilir, DOGRULAMADAN SONRA 'vakalar' takma adi baglanir
-#     (hedef koleksiyon zaten varsa reddeder; bilerek yazmak icin --uzerine-yaz)
+#     (.json dogrulama dosyasi ZORUNLU; hedef koleksiyon zaten varsa reddeder, bilerek yazmak icin --uzerine-yaz;
+#      takma adin gosterdigi aktif koleksiyonun uzerine --uzerine-yaz ile bile yazilmaz)
 # Anlik goruntu dosyasi yuzlerce MB olabilir: depoya (git) EKLEME, Drive gibi bir yerden paylas.
 import argparse
 import datetime
@@ -126,24 +127,40 @@ def _alias_hedefi(takma_ad: str) -> str | None:
     return mevcut.get(takma_ad)
 
 
+GEREKLI_META = ("koleksiyon", "sha256", "toplam", "kopya", "aranabilir")
+
+
 def yukle(dosya: Path, koleksiyon: str | None, takma_ad: str, uzerine_yaz: bool = False):
+    # 1) Dogrulama bilgisi (.json) ZORUNLU: sha256 ve beklenen sayilar olmadan hicbir sey yuklenmez,
+    #    dogrulanmamis bir koleksiyon takma ada baglanmaz.
     meta_yolu = Path(str(dosya) + ".json")
-    meta = json.loads(meta_yolu.read_text(encoding="utf-8")) if meta_yolu.exists() else None
-    if meta:
-        if _sha256(dosya) != meta["sha256"]:
-            sys.exit("HATA: dosya bozuk ya da eksik inmis (sha256 .json ile uyusmuyor). Yeniden indir.")
-        if meta.get("qdrant_surumu") not in (None, "?", _surum()):
-            print(f"UYARI: anlik goruntu Qdrant {meta['qdrant_surumu']} ile alinmis, bu sunucu {_surum()}. "
-                  "Ayni surumde (docker-compose.yml) calistirmak en guvenlisi.")
-    hedef = koleksiyon or (meta["koleksiyon"] if meta else dosya.name.split("-")[0])
+    if not meta_yolu.exists():
+        sys.exit(f"HATA: {meta_yolu.name} bulunamadi. Anlik goruntu, sha256 ve kayit sayilarini "
+                 "dogrulayan .json dosyasi olmadan yuklenmez; ikisini birlikte paylas/indir.")
+    try:
+        meta = json.loads(meta_yolu.read_text(encoding="utf-8"))
+    except ValueError:
+        sys.exit(f"HATA: {meta_yolu.name} okunamadi (gecerli JSON degil).")
+    eksik = [k for k in GEREKLI_META if k not in meta]
+    if eksik:
+        sys.exit(f"HATA: {meta_yolu.name} icinde eksik alan(lar): {', '.join(eksik)}. Yeniden olustur.")
+    if _sha256(dosya) != meta["sha256"]:
+        sys.exit("HATA: dosya bozuk ya da eksik inmis (sha256 .json ile uyusmuyor). Yeniden indir.")
+    if meta.get("qdrant_surumu") not in (None, "?", _surum()):
+        print(f"UYARI: anlik goruntu Qdrant {meta['qdrant_surumu']} ile alinmis, bu sunucu {_surum()}. "
+              "Ayni surumde (docker-compose.yml) calistirmak en guvenlisi.")
+    hedef = koleksiyon or meta["koleksiyon"]
     mevcut_alias = _alias_hedefi(takma_ad)
-    # Var olan bir koleksiyonun (ozellikle takma adin baktigi koleksiyonun) uzerine sessizce yazilmaz.
+    # 2) Takma adin su an gosterdigi (aktif) koleksiyonun uzerine HICBIR kosulda yazilmaz,
+    #    --uzerine-yaz ile bile: yukleme sonrasi dogrulama basarisiz olsa da aktif veri bozulmus olurdu.
+    if hedef == mevcut_alias:
+        sys.exit(f"HATA: '{hedef}' su an '{takma_ad}' takma adiyla kullaniliyor (aktif koleksiyon), "
+                 "uzerine yazilmaz; --uzerine-yaz ile de olmaz. Yeni bir ad ver "
+                 f"(--koleksiyon {hedef}_yeni); dogrulama gecince takma ad ona baglanir.")
+    # 3) Takma adla kullanilmayan ama var olan koleksiyon yalnizca bilerek (--uzerine-yaz) ezilir.
     if _koleksiyon_var(hedef) and not uzerine_yaz:
         sys.exit(f"HATA: '{hedef}' koleksiyonu zaten var, uzerine yazilmaz. Yeni bir ad ver "
                  f"(--koleksiyon {hedef}_yeni) ya da bilerek yazmak icin --uzerine-yaz ekle.")
-    if meta is None and mevcut_alias not in (None, hedef):
-        sys.exit(f"HATA: '{takma_ad}' takma adi '{mevcut_alias}' koleksiyonuna bakiyor ve anlik goruntunun "
-                 ".json dosyasi yok; sayilar dogrulanamadigi icin takma ad degistirilmez.")
     print(f"'{hedef}' koleksiyonu geri yukleniyor...")
     with open(dosya, "rb") as f:
         _istek("POST", f"/collections/{hedef}/snapshots/upload", params={"priority": "snapshot", "wait": "true"},
@@ -151,13 +168,12 @@ def yukle(dosya: Path, koleksiyon: str | None, takma_ad: str, uzerine_yaz: bool 
     sayilar = _sayilar(hedef)
     print(f"Yuklendi: {hedef}  {sayilar}")
     # Takma ad, sayilar dogrulanmadan DEGISTIRILMEZ. Sayilar tutmazsa koleksiyon silinmez, takma ad yerinde kalir.
-    if meta:
-        beklenen = {k: meta[k] for k in ("toplam", "kopya", "aranabilir")}
-        if sayilar != beklenen:
-            sys.exit(f"HATA: sayilar uyusmuyor. Beklenen {beklenen}, bulunan {sayilar}. "
-                     f"'{takma_ad}' takma adi degistirilmedi (hala '{mevcut_alias}'). '{hedef}' koleksiyonunu "
-                     "incele; gerekirse elle sil.")
-        print("Dogrulama tamam: sayilar anlik goruntuyle ayni.")
+    beklenen = {k: meta[k] for k in ("toplam", "kopya", "aranabilir")}
+    if sayilar != beklenen:
+        sys.exit(f"HATA: sayilar uyusmuyor. Beklenen {beklenen}, bulunan {sayilar}. "
+                 f"'{takma_ad}' takma adi degistirilmedi (hala '{mevcut_alias}'). '{hedef}' koleksiyonunu "
+                 "incele; gerekirse elle sil.")
+    print("Dogrulama tamam: sayilar anlik goruntuyle ayni.")
     if not _alias_var(takma_ad, hedef):
         _istek("POST", "/collections/aliases", json={"actions": [
             {"create_alias": {"collection_name": hedef, "alias_name": takma_ad}}]})

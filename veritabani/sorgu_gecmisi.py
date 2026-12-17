@@ -313,6 +313,18 @@ def yeniden_arama_bilgisi(
             k = filtreler.get("k")
             surum = filtreler.get("surum")
             gruplu = filtreler.get("gruplu")
+            sorgu_turu = filtreler.get("sorgu_turu", "goruntu")
+
+            if sorgu_turu not in ("goruntu", "metin"):
+                raise ValueError("Gecersiz sorgu turu.")
+
+            if sorgu_turu == "metin":
+
+                if model != "clip":
+                    raise ValueError("Gecersiz metin sorgusu modeli.")
+
+                if sorgu["kaynak_goruntu_id"] is not None:
+                    raise ValueError("Metin sorgusunda kaynak goruntu bulunamaz.")
 
             if not isinstance(model, str) or not model.strip():
                 raise ValueError(
@@ -352,6 +364,7 @@ def yeniden_arama_bilgisi(
                 "eski_sorgu_id": sorgu_id,
                 "hekim_id": hekim_id,
                 "model": model,
+                "sorgu_turu": sorgu_turu,
                 "k": k,
                 "surum": surum,
                 "gruplu": gruplu,

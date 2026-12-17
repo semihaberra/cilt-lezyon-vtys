@@ -308,8 +308,9 @@ def _hekim_ile(islev, hekim_id, *args, **kwargs):
 
 def _commit_et(baglanti, qdrant_yazilan):
     """Qdrant'a yazilmis bir sorgunun PostgreSQL islemini acikca commit eder (normal ve RRF ayni).
-    Commit sirasinda baglanti koparsa sonuc belirsizdir: Qdrant kaydi korunur (None dondurulur ki
-    silinmesin), sorgu_id gunluge yazilir. Diger commit hatalarinda islem kesin geri alinmistir."""
+    Donus None'dir: commit basariliysa bundan sonraki hicbir hatada (ornegin baglanti kapanirken)
+    Qdrant kaydi silinmez (Nehir #34). Commit sirasinda baglanti koparsa sonuc belirsizdir: Qdrant
+    kaydi korunur, sorgu_id gunluge yazilir. Diger commit hatalarinda islem kesin geri alinmistir."""
     try:
         baglanti.commit()
     except (psycopg.OperationalError, psycopg.InterfaceError):
@@ -317,7 +318,7 @@ def _commit_et(baglanti, qdrant_yazilan):
             gunluk.error("sorgu kaydinin commit sonucu belirsiz; qdrant kaydi korundu, "
                          "sorgu_tutarliligi ile kontrol edilmeli (sorgu_id=%s)", qdrant_yazilan)
         raise _BelirsizCommit() from None
-    return qdrant_yazilan
+    return None                         # commit basarili: artik silinecek kayit yok
 
 
 class _BelirsizCommit(psycopg.OperationalError):
@@ -363,10 +364,12 @@ def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, 
             if surum == "qdrant":
                 if sorgu_vektoru is None:
                     raise ValueError("Qdrant sorgusu icin sorgu vektoru gerekli.")
+                # Kimlik yazma denemesinden ONCE tutulur: yazim gerceklesip yanit alinamazsa
+                # (zaman asimi) da temizlenebilsin (Sevval, Nehir #34)
+                qdrant_yazilan = sorgu_id
                 _qdrant_sorgu_deposu().kaydet(
                     sorgu_id, {model: [float(x) for x in sorgu_vektoru]},
                     kullanici_id=hekim_id, k=k)
-                qdrant_yazilan = sorgu_id
             qdrant_yazilan = _commit_et(baglanti, qdrant_yazilan)
         return sorgu_id
     except Exception as e:
@@ -397,8 +400,8 @@ def rrf_sorgu_kaydet(_baglanti, hekim_id, filtre, sonuclar, yanit_suresi_ms, k, 
                 biomedclip_vektoru, kaynak_goruntu_id=kaynak_goruntu_id, rrf_k=rrf_k,
                 aday_sayisi=aday_sayisi, gruplu=gruplu, surum=surum,
                 qdrant_sorgu_deposu=_qdrant_sorgu_deposu() if surum == "qdrant" else None)
-            # Qdrant yazimi basarisizsa rrf_kayit kaydi kendisi siler ve hata verir; buraya
-            # gelindiyse Qdrant kaydi vardir. Commit sorgu_kaydet ile ayni kurala gore yapilir.
+            # Qdrant yazimi basarisizsa (zaman asimi dahil) rrf_kayit kaydi kendisi siler ve hata
+            # verir; buraya gelindiyse Qdrant kaydi vardir. Commit sorgu_kaydet ile ayni kurala gore.
             qdrant_yazilan = sorgu_id if surum == "qdrant" else None
             qdrant_yazilan = _commit_et(baglanti, qdrant_yazilan)
         return sorgu_id

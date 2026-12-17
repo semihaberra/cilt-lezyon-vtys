@@ -31,6 +31,7 @@ if not kayitlar:
 tablo = pd.DataFrame([{
     "Sorgu": f"#{r['sorgu_id']}",
     "Zaman": yerel(r["zaman"]).strftime("%d.%m.%Y %H:%M"),
+    "Tür": "Metin" if r["filtreler"].get("sorgu_turu") == "metin" else "Görüntü",
     "Model": MODEL_ADLARI.get(r["filtreler"].get("model"), r["filtreler"].get("model")),
     "Sonuç": r["sonuc_sayisi"],
     "Süre (ms)": round(float(r["yanit_suresi_ms"] or 0)),
@@ -72,7 +73,8 @@ if st.button("Bu aramayı yeniden çalıştır"):
                                    sonuc["sonuclar"], sonuc["yanit_suresi_ms"], sonuc["k"],
                                    sorgu_vektoru=sonuc.get("vektor"),
                                    kaynak_goruntu_id=sonuc["kaynak_goruntu_id"],
-                                   surum=sonuc["surum"], gruplu=sonuc["gruplu"])
+                                   surum=sonuc["surum"], gruplu=sonuc["gruplu"],
+                                   sorgu_turu=sonuc.get("sorgu_turu", "goruntu"))
     except VtHatasi as e:
         st.error(f"Arama yeniden çalıştırılamadı. {e}")
     else:
@@ -92,7 +94,10 @@ else:
     secim = st.selectbox("Sırala", SIRALAMALAR, key="gecmis_siralama")
     kaynak_goruntu = detay["sorgu"]["kaynak_goruntu_id"]
     sorgu_resmi = resim_yolu(hekim["id"], kaynak_goruntu) if kaynak_goruntu else None
-    if sorgu_resmi:
+    if detay["sorgu"]["filtreler"].get("sorgu_turu") == "metin":
+        st.caption("Metin araması (CLIP). Yazılan metin saklanmaz; yeniden çalıştırmada kayıtlı "
+                   "metin vektörü kullanılır.")
+    elif sorgu_resmi:
         st.caption(f"Sorgu görüntüsü veri setinden seçildi: {kaynak_goruntu}. "
                    "'Büyüt' ile sonuçla yan yana karşılaştırabilirsiniz.")
     elif kaynak_goruntu:

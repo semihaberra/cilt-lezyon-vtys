@@ -15,7 +15,7 @@ from bilesenler import (SIRALAMALAR, MODEL_ADLARI, disa_aktar, geri_bildirim_for
                         sonuc_tablosu)
 from goruntu_isleme.kalite import GoruntuHatasi, denetle
 from kimlik import rol_gerekli
-from vt import (VERI, Filtre, VtHatasi, ara, asil_goruntu, kayitli_vektor, metinle_ara, rrf_ara,
+from vt import (VERI, Filtre, VtHatasi, ara, asil_goruntu, kayitli_vektor, metin_vektoru, rrf_ara,
                 rrf_sorgu_kaydet, secenekler, sorgu_detayi, sorgu_kaydet, uygulama_baglantisi,
                 vektor_veritabani_oku, veri_seti_kaydi, yuklenen_vektor)
 
@@ -128,13 +128,13 @@ elif kaynak == "Veri setinden seç":
 else:
     metin = st.text_input("Aradığınız görüntüyü tarif edin",
                           placeholder="ör. 'melanomun dermoskopi görüntüsü'").strip()
-    st.caption("Kısa anahtar kelimeler yerine tam bir cümle yazın. Metin aramaları geçmişe "
-               "kaydedilmez.")
+    st.caption("Kısa anahtar kelimeler yerine tam bir cümle yazın. Arama geçmişe kaydedilir; "
+               "yazdığınız metnin kendisi saklanmaz.")
     sorgu_anahtari = f"metin:{metin}" if metin else None
 
 # Sorgu degisince ya da kaldirilinca eski sonuclari sil
 if st.session_state.get("son_dosya") != sorgu_anahtari:
-    for anahtar in ("sonuclar", "sorgu_id", "kaydedilmez"):
+    for anahtar in ("sonuclar", "sorgu_id"):
         st.session_state.pop(anahtar, None)
     st.session_state["son_dosya"] = sorgu_anahtari
 
@@ -206,9 +206,10 @@ if (img is not None or metin) and st.button("Ara", type="primary"):
     )
     try:
         if metin_modu:
+            with st.spinner("Metin vektöre dönüştürülüyor (ilk aramada model yüklenir)..."):
+                vektor = metin_vektoru(metin)
             t0 = time.perf_counter()
-            with st.spinner("Metin vektöre dönüştürülüp aranıyor (ilk aramada model yüklenir)..."):
-                sonuclar = metinle_ara(hekim["id"], surum, metin, k, filtre)
+            sonuclar = ara(hekim["id"], surum, vektor, "clip", k, filtre)
             sure_ms = (time.perf_counter() - t0) * 1000
         elif model == "rrf":
             clip_v, biomed_v = sorgu_vektoru("clip"), sorgu_vektoru("biomedclip")
@@ -233,22 +234,21 @@ if (img is not None or metin) and st.button("Ara", type="primary"):
     st.session_state["sure_ms"] = sure_ms
     st.session_state["surum"] = surum
     st.session_state["sorgu_modeli"] = model
-    st.session_state["kaydedilmez"] = metin_modu
     # Arama ve sonuclari kaydedilir (gecmis, geri bildirim ve paylasim bu kayda baglanir).
-    # Metin sorgulari kaydedilmez: sorgu tablosunda metin sorgusu icin alan yok.
+    # Metin sorgusu (FR-08, FR-29): sorgu_turu='metin' ve CLIP metin vektoru; metnin kendisi yok.
     st.session_state["sorgu_id"] = None
-    if not metin_modu:
-        try:
-            if model == "rrf":
-                st.session_state["sorgu_id"] = rrf_sorgu_kaydet(
-                    None, hekim["id"], filtre, sonuclar, sure_ms, k, clip_v, biomed_v,
-                    kaynak_goruntu_id=kaynak_goruntu, surum=surum)
-            else:
-                st.session_state["sorgu_id"] = sorgu_kaydet(
-                    None, hekim["id"], model, filtre, sonuclar, sure_ms, k, sorgu_vektoru=vektor,
-                    kaynak_goruntu_id=kaynak_goruntu, surum=surum)
-        except (ValueError, PermissionError, VtHatasi):
-            gunluk.warning("arama kaydedilemedi")
+    try:
+        if model == "rrf":
+            st.session_state["sorgu_id"] = rrf_sorgu_kaydet(
+                None, hekim["id"], filtre, sonuclar, sure_ms, k, clip_v, biomed_v,
+                kaynak_goruntu_id=kaynak_goruntu, surum=surum)
+        else:
+            st.session_state["sorgu_id"] = sorgu_kaydet(
+                None, hekim["id"], model, filtre, sonuclar, sure_ms, k, sorgu_vektoru=vektor,
+                kaynak_goruntu_id=kaynak_goruntu, surum=surum,
+                sorgu_turu="metin" if metin_modu else "goruntu")
+    except (ValueError, PermissionError, VtHatasi):
+        gunluk.warning("arama kaydedilemedi")
 
 # --- Sonuçlar (FR-03, FR-05, FR-30, FR-31, FR-33, FR-35, NFR-08) ---
 kartlar = st.session_state.get("sonuclar")
@@ -274,10 +274,7 @@ if kartlar is not None:
         labels={"teshis": "teşhis"}, title="Benzer vakaların teşhis dağılımı"))
 
     sorgu_id = st.session_state.get("sorgu_id")
-    if st.session_state.get("kaydedilmez"):
-        st.info("Metinle yapılan aramalar kaydedilmez; geri bildirim ve paylaşım bu arama için "
-                "kullanılamaz.")
-    elif sorgu_id is None:
+    if sorgu_id is None:
         st.warning("Arama kaydedilemedi; geri bildirim ve paylaşım bu arama için kullanılamıyor.")
     ilgi_hatasi_goster()
 

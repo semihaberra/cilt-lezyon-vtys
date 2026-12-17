@@ -290,7 +290,8 @@ def _hekim_ile(islev, hekim_id, *args, **kwargs):
 
 
 def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, k,
-                 sorgu_vektoru=None, kaynak_goruntu_id=None, surum="pgvector", gruplu=False):
+                 sorgu_vektoru=None, kaynak_goruntu_id=None, surum="pgvector", gruplu=False,
+                 sorgu_turu="goruntu"):
     """pgvector: sorgu vektoru PostgreSQL'e yazilir. Qdrant: PostgreSQL'e NULL yazilir, vektor
     Qdrant'taki sorgu_vektorleri koleksiyonuna ayni sorgu_id ile yazilir (rehber 15).
     Tutarlilik (rrf_kayit ile ayni yontem): Qdrant yazimi PostgreSQL islemi commit edilmeden
@@ -301,7 +302,8 @@ def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, 
             sorgu_id = _kayit.sorgu_kaydet(
                 baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, k,
                 sorgu_vektoru=sorgu_vektoru if surum == "pgvector" else None,
-                kaynak_goruntu_id=kaynak_goruntu_id, surum=surum, gruplu=gruplu)
+                kaynak_goruntu_id=kaynak_goruntu_id, surum=surum, gruplu=gruplu,
+                sorgu_turu=sorgu_turu)       # FR-08/FR-29: metin sorgusu da kaydedilir (metnin kendisi degil)
             if surum == "qdrant":
                 if sorgu_vektoru is None:
                     raise ValueError("Qdrant sorgusu icin sorgu vektoru gerekli.")
@@ -466,14 +468,14 @@ def rrf_ara(hekim_id, surum, clip_vektoru, biomedclip_vektoru, k, filtre):
         return _rrf_ara(vaka_deposu(hekim_id, surum), clip_vektoru, biomedclip_vektoru, k, filtre)
 
 
-def metinle_ara(hekim_id, surum, metin, k, filtre):
-    """FR-29: metin aciklamasiyla arama (yalnizca CLIP; Nehir'in metin_arama.py'si)."""
-    from veritabani.metin_arama import metinle_ara as _metinle_ara
-    with _arama_hatalari():
-        try:
-            return _metinle_ara(vaka_deposu(hekim_id, surum), metin, k, filtre)
-        except ValueError:
-            raise VtHatasi("Aranacak görüntüyü tarif eden bir metin yazın.") from None
+def metin_vektoru(metin):
+    """FR-29: metnin CLIP vektoru (Nehir'in metin_arama.metin_sorgu_vektoru'su). Arama ve
+    kayit ayni vektoru kullanir; metnin kendisi hicbir yere yazilmaz."""
+    from veritabani.metin_arama import metin_sorgu_vektoru
+    try:
+        return metin_sorgu_vektoru(metin)
+    except ValueError:
+        raise VtHatasi("Aranacak görüntüyü tarif eden bir metin yazın.") from None
 
 
 @st.cache_data(ttl=600, show_spinner=False)

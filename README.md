@@ -52,6 +52,18 @@ docker exec -it vtys_postgres psql -U postgres -d vtys -c "\password uygulama_gi
 
 Aynı komut `uygulama_kimlik_giris` ve `vtys_hata_giris` için de çalıştırılır (e-posta göndericisinin giriş hesabı için 012'ye bakın). Ayrıntılar: `veritabani/postgresql_kullanim_rehberi.md`.
 
+### İlk vektör veritabanı tercihi (yalnızca ilk kurulum)
+
+Sistemin aramada hangi vektör veritabanını kullanacağı (`pgvector` veya `qdrant`) `sistem_ayari` tablosunda tutulur; sonrasında yönetici ekranındaki seçim geçerlidir (FR-69). İlk kurulumda başlangıç değeri `.env` dosyasındaki `VEKTOR_VERITABANI_ILK_TERCIH` ile verilir. Değer boş ya da tanımsızsa `pgvector` kullanılır, `pgvector` ve `qdrant` dışındaki bir değer hata verir ve hiçbir şey yazılmaz.
+
+Şema kurulduktan sonra bir kez çalıştırılır:
+
+```
+python -m veritabani.ilk_tercih_uygula
+```
+
+Araç, `vtys_postgres` konteynerinde `postgres` hesabıyla tek bir `UPDATE` yapar (uygulama rollerine ek yetki gerekmez; 016'daki `ON CONFLICT DO NOTHING` ve yetki yapısı aynen kalır). Uygulama bu değişkeni çalışırken okumaz, bu yüzden yeniden başlatma yöneticinin seçimini ezmez. Ek olarak yönetici ekranından en az bir kez seçim yapılmışsa (`denetim_kaydi`'nda `vektor_veritabani_degistirme` kaydı varsa) araç hiçbir şey değiştirmez. Bu `UPDATE` denetim kaydı yazmaz, çünkü kurulum anında oturum açmış bir kullanıcı yoktur. Konteyner adı farklıysa `.env`'ye `PG_KONTEYNER=<ad>` eklenir.
+
 ### Bağlantı değişkenleri (`.env`)
 
 | Değişken | Hesap | Kullanım |
@@ -63,6 +75,7 @@ Aynı komut `uygulama_kimlik_giris` ve `vtys_hata_giris` için de çalıştırı
 | `POSTGRES_GONDERICI_DSN` | gönderici hesabı | E-posta göndericisi. |
 | `QDRANT_ANAHTAR` | Qdrant yazma anahtarı | Yükleme, anlık görüntü, sorgu kaydı. |
 | `QDRANT_OKUMA_ANAHTARI` | Qdrant okuma anahtarı | Arama (`QdrantDeposu(..., salt_okuma=True)`). |
+| `VEKTOR_VERITABANI_ILK_TERCIH` | yok | `pgvector` veya `qdrant`; yalnızca ilk kurulumda `ilk_tercih_uygula` okur, boşsa `pgvector`. |
 
 Örnek biçim: `postgresql://uygulama_giris:SIFRE@127.0.0.1:5433/vtys?connect_timeout=5`
 
@@ -91,7 +104,15 @@ Qdrant, hazır bir anlık görüntüden (snapshot):
 python -m veritabani.qdrant.anlik_goruntu yukle veri/yedek/<ad>.snapshot
 ```
 
-Hedef koleksiyon zaten varsa komut reddeder; bilerek üzerine yazmak için `--uzerine-yaz` eklenir. `vakalar` takma adı yalnızca kayıt sayıları anlık görüntüdekiyle tutarsa bağlanır.
+Anlık görüntünün yanındaki `<ad>.snapshot.json` dosyası zorunludur (SHA-256 ve kayıt sayılarını içerir); yoksa ya da eksikse hiçbir şey yüklenmez. `vakalar` takma adının baktığı koleksiyonun üzerine `--uzerine-yaz` ile bile yazılmaz, yeni bir ad verilir (`--koleksiyon <ad>_yeni`). Takma ad, ancak kayıt sayıları anlık görüntüdekiyle tutarsa bağlanır.
+
+Qdrant, vektör klasöründen (yeni koleksiyon kurar; klasörde `kimlikler.csv`, `vektorler_clip.npy`, `vektorler_biomedclip.npy` bulunmalı, üst veri `veri/ust_veri.parquet`'ten gelir):
+
+```
+python -m veritabani.qdrant.yukle veri/gercek vakalar_v5
+```
+
+Her vektör boyut, sonlu değer ve birim uzunluk açısından denetlenir, yüklemeden sonra örnek noktalar geri okunur. Takma ad yalnızca bu doğrulamalardan sonra çevrilir; hata olursa yeni koleksiyon, takma adın ona bakmadığı kesinse silinir. Aynı adlı bir koleksiyon varsa komut reddeder (`--uzerine-yaz` ile bilerek ezilir, takma adlı koleksiyon yine korunur).
 
 ### Bağlantı testi
 
@@ -107,9 +128,11 @@ python testler/qdrant_baglanti.py
 ```
 python testler/qdrant_depo_test.py
 python testler/anlik_goruntu_test.py
+python testler/yukle_test.py
+python testler/ilk_tercih_test.py
 ```
 
-İkisi de sahte Qdrant ile çalışır, Docker ya da anahtar gerekmez. PostgreSQL testleri için `veritabani/postgresql_kullanim_rehberi.md` bölüm 11'e bakın.
+Hepsi sahte ya da bellek içi Qdrant/psql ile çalışır, Docker ya da anahtar gerekmez. PostgreSQL testleri için `veritabani/postgresql_kullanim_rehberi.md` bölüm 11'e bakın.
 
 ### Durdurma
 

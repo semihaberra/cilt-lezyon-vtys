@@ -34,6 +34,8 @@ Akış:
        işaretlenir. Yalnızca doğrulanmış yazmada klasöre hazir.txt yazılır;
        Qdrant yükleyicisi yalnızca hazir.txt olan klasörleri yüklemelidir.
 Qdrant'a ekleme, kaydedilen vektör dosyasından Sürüm B yükleyicisiyle yapılır.
+kayitlar.json, ust_veri.parquet ile aynı sütun adlarını ve sırasını taşır
+(+ genislik, yukseklik); PostgreSQL'e yazılan değerler de aynı fonksiyondan gelir.
 
 Gerekenler (.env): POSTGRES_DSN (denetim modunda da okuma için gerekir).
 """
@@ -88,6 +90,15 @@ DOGRULANMADI_DOSYASI = "DOGRULANMADI.txt"   # onaylandı ama doğrulanamadı
 LEZYON_ALANLARI = ("kotu_huylu", "hasta_id", "teshis_kod", "bolge_kod")
 # kaynak_hasta tablosundaki sırayla (cinsiyet, kaynak_veri_seti)
 HASTA_ALANLARI = ("cinsiyet_kod", "veri_seti")
+
+# ust_veri.parquet'in sütunları, aynı sırayla (17 Aralık'ta parquet'ten okundu).
+# kayitlar.json bu adlarla yazılır; Qdrant yükleyicisi ana veriyle aynı kodu kullanabilir.
+UST_VERI_SUTUNLARI = (
+    "goruntu_id", "veri_seti", "dosya_yolu", "hasta_id", "lezyon_id", "yas",
+    "cinsiyet_kod", "bolge_kod", "bolge_orijinal", "teshis_kod", "teshis_orijinal",
+    "kotu_huylu", "teshis", "bolge", "cinsiyet", "dosya_var", "kopya_asil_id", "kopya_mi",
+)
+CINSIYET_ADLARI = {"male": "erkek", "female": "kadın"}
 
 # Kurulum kimliği her initdb'de benzersizdir: iki konteyner aynı adı
 # taşıyabilir, aynı kimliği taşıyamaz.
@@ -676,9 +687,40 @@ def yedek_al(konteyner: str, veritabani: str) -> None:
         raise IceAktarmaHatasi("Yedek alınamadı; veritabanına yazılmadı (NFR-15).")
 
 
-def vektorleri_kaydet(kayitlar: list, vektorler: dict, veri_klasoru: Path,
-                      kaynak: Path) -> Path:
-    """vektor_uret ile aynı biçim: kimlikler.csv + vektorler_<model>.npy (+ kayitlar.json)."""
+def ust_veri_kaydi(k: dict, durum: VeritabaniDurumu) -> dict:
+    """Kaydı ust_veri.parquet'in sütun adları ve sırasıyla verir (+ genislik, yukseklik).
+    Hem PostgreSQL'e yazılan hem kayitlar.json'a giden değerler buradan gelir (DBR-115).
+    İçe aktarılan kayıtta kaynak değer dosyadaki koddur: *_orijinal = *_kod (ISIC ile aynı).
+    Boş cinsiyetin ve bölgenin adı da boştur ("bilinmiyor" yalnızca ekranda gösterilir)."""
+    satir = {
+        "goruntu_id": k["goruntu_id"],
+        "veri_seti": k["veri_seti"],
+        "dosya_yolu": k["dosya_yolu"],
+        "hasta_id": k["hasta_id"],
+        "lezyon_id": k["lezyon_id"],
+        "yas": k["yas"],
+        "cinsiyet_kod": k["cinsiyet_kod"],
+        "bolge_kod": k["bolge_kod"],
+        "bolge_orijinal": k["bolge_kod"],
+        "teshis_kod": k["teshis_kod"],
+        "teshis_orijinal": k["teshis_kod"],
+        "kotu_huylu": k["kotu_huylu"],
+        "teshis": durum.teshisler[k["teshis_kod"]]["ad"],
+        "bolge": durum.bolgeler[k["bolge_kod"]] if k["bolge_kod"] else None,
+        "cinsiyet": CINSIYET_ADLARI.get(k["cinsiyet_kod"]),
+        "dosya_var": True,
+        "kopya_asil_id": None,
+        "kopya_mi": False,
+    }
+    satir["genislik"] = k.get("genislik")
+    satir["yukseklik"] = k.get("yukseklik")
+    return satir
+
+
+def vektorleri_kaydet(kayitlar: list, vektorler: dict, durum: VeritabaniDurumu,
+                      veri_klasoru: Path, kaynak: Path) -> Path:
+    """vektor_uret ile aynı biçim: kimlikler.csv + vektorler_<model>.npy (+ kayitlar.json).
+    Üç dosyada da i. satır aynı görüntüdür."""
     taban = veri_klasoru / "ice_aktarma" / f"{datetime.now():%Y%m%d_%H%M%S}_{kaynak.stem}"
     taban.parent.mkdir(parents=True, exist_ok=True)
     klasor, ek = taban, 1
@@ -698,22 +740,17 @@ def vektorleri_kaydet(kayitlar: list, vektorler: dict, veri_klasoru: Path,
     for ad, dizi in vektorler.items():
         np.save(klasor / f"vektorler_{ad}.npy", dizi)
     (klasor / "kayitlar.json").write_text(
-        json.dumps([k for _, k in kayitlar], ensure_ascii=False, indent=1), encoding="utf-8")
+        json.dumps([ust_veri_kaydi(k, durum) for _, k in kayitlar],
+                   ensure_ascii=False, indent=1), encoding="utf-8")
     return klasor
 
 
 def postgresqle_yaz(kayitlar: list, vektorler: dict, durum: VeritabaniDurumu, dsn: str) -> int:
     def kayit_uret():
+        # kayitlar.json ile aynı değerler: iki veritabanına giden bilgi ayrışmasın
         for i, (_, k) in enumerate(kayitlar):
             yield {
-                **{alan: k[alan] for alan in ALANLAR},
-                "teshis": durum.teshisler[k["teshis_kod"]]["ad"],
-                "bolge": durum.bolgeler[k["bolge_kod"]] if k["bolge_kod"] else None,
-                "kopya_mi": False,
-                "kopya_asil_id": None,
-                "dosya_var": True,
-                "genislik": k["genislik"],
-                "yukseklik": k["yukseklik"],
+                **ust_veri_kaydi(k, durum),
                 "vektorler": {ad: vektorler[ad][i] for ad in MODEL_ADLARI},
             }
 
@@ -877,7 +914,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         yedek_al(args.yedek_konteyner, args.yedek_veritabani)
 
-    klasor = vektorleri_kaydet(gecerliler, vektorler, args.veri, args.dosya)
+    klasor = vektorleri_kaydet(gecerliler, vektorler, durum, args.veri, args.dosya)
     print(f"Vektörler kaydedildi: {klasor}")
 
     yuklenen = yaz_ve_isaretle(

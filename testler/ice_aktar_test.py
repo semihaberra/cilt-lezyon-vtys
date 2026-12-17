@@ -5,6 +5,10 @@ Veritabanı ve model gerekmez; veritabanındaki durum sahte bir nesneyle verilir
 Çalıştırma (proje kök klasöründen):
     python -m pytest testler/ice_aktar_test.py -v
 """
+import json
+from pathlib import Path
+
+import numpy as np
 import pytest
 
 from veritabani import ice_aktar as ia
@@ -329,3 +333,58 @@ def test_dogrulanan_yazmada_klasor_hazir_isaretlenir(tmp_path):
     assert ia.yaz_ve_isaretle(k, lambda: 3) == 3
     assert (k / ia.HAZIR_DOSYASI).exists()
     assert not (k / ia.DOGRULANMADI_DOSYASI).exists()
+
+
+# --- Qdrant dosyası: ust_veri.parquet ile aynı sütunlar ---------------------------
+
+# 17 Aralık'ta veri/ust_veri.parquet'ten okunan sütunlar, aynı sırayla
+PARQUET_SUTUNLARI = [
+    "goruntu_id", "veri_seti", "dosya_yolu", "hasta_id", "lezyon_id", "yas",
+    "cinsiyet_kod", "bolge_kod", "bolge_orijinal", "teshis_kod", "teshis_orijinal",
+    "kotu_huylu", "teshis", "bolge", "cinsiyet", "dosya_var", "kopya_asil_id", "kopya_mi",
+]
+
+
+def test_ust_veri_kaydi_parquet_sutunlariyla_ayni(veri):
+    gecerli, _ = denetle([kayit()], veri)
+    k = gecerli[0][1]
+    k["genislik"], k["yukseklik"] = 512, 384
+    satir = ia.ust_veri_kaydi(k, durum())
+    assert list(satir) == PARQUET_SUTUNLARI + ["genislik", "yukseklik"]
+    assert satir["teshis"] == "melanom"
+    assert satir["bolge"] == "gövde"
+    assert satir["cinsiyet"] == "kadın"
+    assert satir["teshis_orijinal"] == "melanoma"
+    assert satir["bolge_orijinal"] == "torso"
+    assert satir["kopya_mi"] is False and satir["kopya_asil_id"] is None
+    assert satir["dosya_var"] is True
+
+
+def test_bos_cinsiyet_ve_bolgenin_adi_da_bos(veri):
+    gecerli, _ = denetle([kayit(cinsiyet_kod=None, bolge_kod=None)], veri)
+    k = gecerli[0][1]
+    k["genislik"] = k["yukseklik"] = 300
+    satir = ia.ust_veri_kaydi(k, durum())
+    assert satir["cinsiyet"] is None
+    assert satir["bolge"] is None and satir["bolge_orijinal"] is None
+
+
+def test_kayitlar_json_kimlikler_ve_vektorlerle_ayni_sirada(tmp_path, veri):
+    ikinci = kayit(goruntu_id="ISIC_9000002", dosya_yolu="yeni/b.jpg")
+    gecerli, hatalar = denetle([kayit(), ikinci], veri)
+    assert hatalar == []
+    for _, k in gecerli:
+        k["genislik"] = k["yukseklik"] = 300
+    vektorler = {ad: np.zeros((2, 512), dtype=np.float32) for ad in ia.MODEL_ADLARI}
+
+    klasor = ia.vektorleri_kaydet(gecerli, vektorler, durum(), tmp_path, Path("deneme.json"))
+
+    csv_kimlikleri = [
+        satir.split(",")[1]
+        for satir in (klasor / "kimlikler.csv").read_text(encoding="utf-8").splitlines()[1:]
+    ]
+    kayitlar = json.loads((klasor / "kayitlar.json").read_text(encoding="utf-8"))
+    assert csv_kimlikleri == [r["goruntu_id"] for r in kayitlar] == ["ISIC_9000001", "ISIC_9000002"]
+    assert list(kayitlar[0]) == PARQUET_SUTUNLARI + ["genislik", "yukseklik"]
+    for ad in ia.MODEL_ADLARI:
+        assert np.load(klasor / f"vektorler_{ad}.npy").shape == (2, 512)

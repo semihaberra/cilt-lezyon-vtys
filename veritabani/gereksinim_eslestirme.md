@@ -87,7 +87,7 @@ uretilmemistir.
 - performans_on_deneyleri.md
 - sorgu_plani_incelemeleri.md
 
-Birlesik kurulum: 17 SQL betigi, 17 tablo; 109/109 SQL davranis testi basarili.
+Birlesik kurulum: 18 SQL betigi, 17 tablo; 116/116 SQL davranis testi basarili.
 Veri butunlugu: 20 yabanci anahtar, 0 yetim kayit.
 Vektorler: 86282 kayit, tumu 512 boyutlu.
 Hata yonetimi: onceki 53 kontrol ve guncel Qdrant entegrasyon testleri basarili.
@@ -226,7 +226,7 @@ ekip entegrasyonu ve ortak kabul sonuclari ayri degerlendirilir.
 - 17 tablo ve 20 yabanci anahtar bulunur.
 - 43141 goruntu, 436 kopya ve 86282 vektor korunmustur.
 - Onceki kurulumda 105 SQL, 46 Python ve 7 gercek baglanti kontrolu basarilidir (158/158).
-- 17 Aralik 2026 tarihli guncel birlesik kurulumda 109/109 SQL testi basarilidir.
+- 17 Aralik 2026 tarihli guncel birlesik kurulumda 018 dahil 116/116 SQL testi basarilidir.
 - 102 holdout deney sonucu IndeksTesti tablosuna aktarilmistir.
 - CLIP tam kopya taramasinda 34 aday cift bulunmustur.
 - Tarama suresi 29.666 saniyedir.
@@ -260,3 +260,12 @@ entegrasyonu ayri olarak tamamlanacaktir.
 
 Bu sonuclar PostgreSQL altyapisini kapsar.
 Ekipce yapilacak arayuz, e-posta ve Qdrant kabul testleri ayri degerlendirilir.
+
+
+### 018 dahil birlesik kurulum dogrulamasi
+
+- 001-018 migration betikleri izole ortamda basariyla kuruldu.
+- 018 e-posta gonderim kosullari testi: 7/7.
+- Guncel toplam: 116/116 SQL testi.
+- Onceki 109/109 sonucu, 001-017 kurulumuna aittir.
+- Gercek veritabaninda 018'in kalici uygulamasi bu testle dogrulanmamistir.

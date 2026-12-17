@@ -47,11 +47,12 @@ gerceklestirilmistir.
 | 015 | 015_kullanici_hesap_fonksiyonlari.sql | nehir/vaka-deposu |
 | 016 | 016_sistem_ayarlari.sql | nehir/vaka-deposu |
 | 017 | 017_davetli_hasta_denetimi.sql | nehir/nihai-entegrasyon |
+| 018 | 018_eposta_gonderim_kosullari.sql | main (PR #21) |
 
 014-016 betikleri test edilmis ve 16 Aralik 2026 tarihinde
 asil veritabanina kalici olarak uygulanmistir.
 
-001-017 betikleri izole ve bos PostgreSQL ortaminda
+001-018 betikleri izole ve bos PostgreSQL ortaminda
 basariyla test edilmistir.
 
 006 numarali betik vtys veritabani adini kullanir.
@@ -469,9 +470,10 @@ Qdrant sonuc dosyasi gereklidir.
 017 betigi davetli hasta hesabi olusturma denetimini ekler.
 Mevcut fonksiyon imzasi ve erisim yetkileri korunur.
 
-Yeni kurulumlarda 001-017 SQL betikleri sirayla uygulanir.
-Mevcut 001-016 kurulumunda yedek alindiktan sonra yalnizca
-017 migration betigi uygulanir.
+Yeni kurulumlarda 001-018 SQL betikleri sirayla uygulanir.
+Mevcut kurulumlarda yedek alindiktan sonra yalnizca eksik
+migration betikleri numara sirasiyla uygulanir.
+018, e-posta gonderim kosullarini denetler ve iptal durumunu ekler.
 
 Birlesik kurulum testi:
 
@@ -479,7 +481,8 @@ Birlesik kurulum testi:
 
 Test ayri bir gecici Docker konteynerinde calisir.
 Gercek vaka veritabanina veri yazmaz.
-Guncel sonuc: 109/109 SQL testi basarili.
+Guncel sonuc: 116/116 SQL testi basarili (018 dahil).
+Migration dosyalari dinamik olarak numara sirasiyla secilir.
 
 FR-49 dogrulama:
 

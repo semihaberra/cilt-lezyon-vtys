@@ -38,74 +38,41 @@ def metin(*args):
     ).strip()
 
 
-kaynaklar = [
-    ("origin/main", range(1, 10)),
-
-    ("origin/pr-20", [12]),
-    ("HEAD", [10, 11, 13, 14, 15, 16])
-]
-
 betikler = []
 
-for dal, numaralar in kaynaklar:
+sql_klasoru = Path("veritabani/pgvector")
 
-    commit = metin("git", "rev-parse", dal)
+for numara in range(1, 18):
 
-    dosyalar = metin(
-        "git",
-        "ls-tree",
-        "-r",
-        "--name-only",
-        commit,
-        "--",
-        "veritabani/pgvector"
-    ).splitlines()
+    eslesen = sorted(
+        sql_klasoru.glob(f"{numara:03d}_*.sql")
+    )
 
-    for numara in numaralar:
+    assert len(eslesen) == 1, (
+        numara,
+        eslesen
+    )
 
-        eslesen = [
-            dosya
-            for dosya in dosyalar
-            if dosya.split("/")[-1].startswith(
-                f"{numara:03d}_"
-            )
-            and dosya.endswith(".sql")
-        ]
+    dosya = eslesen[0]
 
-        assert len(eslesen) == 1, (
-            dal,
+    betikler.append(
+        (
             numara,
-            eslesen
+            "WORKTREE",
+            "WORKTREE",
+            dosya.as_posix(),
+            dosya.read_bytes()
         )
+    )
 
-        dosya = eslesen[0]
+assert len(betikler) == 17
 
-        if dal == "HEAD":
-            icerik = Path(dosya).read_bytes()
-        else:
-            icerik = calistir(
-                "git",
-                "show",
-                f"{commit}:{dosya}"
-            ).stdout
-
-        betikler.append(
-            (numara, dal, "WORKTREE" if dal == "HEAD" else commit, dosya, icerik)
-        )
-
-betikler.sort(key=lambda x: x[0])
-
-assert len(betikler) == 16
-
-print("BASARILI: 001-016 SQL dosyalari bulundu")
+print("BASARILI: 001-017 SQL dosyalari bulundu")
 
 for numara, dal, commit, dosya, icerik in betikler:
 
-    print(
-        f"{numara:03d}",
-        commit[:7],
-        dosya
-    )
+    print(f"{numara:03d}", dosya)
+
 
 konteyner = "vtys_kurulum_test_" + uuid4().hex[:8]
 
@@ -541,7 +508,7 @@ try:
         "-f",
         "-",
         veri=Path(
-            "testler/test_015_kvkk_erisim.sql"
+            "veritabani/testler/test_015_kvkk_erisim.sql"
         ).read_bytes()
     )
 
@@ -556,38 +523,18 @@ try:
 
     print("BASARILI: Gecici KVKK test kayitlari temizlendi")
 
-    for dal, ad in (
-        ("origin/main", "test_007_kullanici_yonetimi.sql"),
-        ("origin/main", "test_008_paylasim_denetim.sql"),
-        ("origin/main", "test_008_paylasim_okuma.sql"),
-        ("origin/main", "test_009_eposta.sql"),
-        ("origin/pr-20", "test_012_davet_eposta.sql")
+    for ad in (
+        "test_007_kullanici_yonetimi.sql",
+        "test_008_paylasim_denetim.sql",
+        "test_008_paylasim_okuma.sql",
+        "test_009_eposta.sql",
+        "test_012_davet_eposta.sql",
+        "test_017_davetli_hasta_denetimi.sql"
     ):
-        sql = calistir(
-            "git", "show",
-            f"{dal}:veritabani/testler/{ad}"
-        ).stdout.decode("utf-8-sig")
 
-        if ad.startswith("test_008"):
-            hedef = "SET LOCAL ROLE uygulama;"
-            assert hedef in sql
-            sql = sql.replace(
-                hedef,
-                "UPDATE public.kullanici "
-                "SET kvkk_onay_zamani = NOW() "
-                "WHERE rol = 'hasta' AND aktif_mi;\n\n"
-                + hedef,
-                1
-            )
-
-        if ad.startswith("test_012"):
-            once, ayrac, sonra = sql.partition("-- TEST 6:")
-            assert ayrac
-            assert sonra.count("SET LOCAL ROLE uygulama;") == 7
-            sql = once + ayrac + sonra.replace(
-                "SET LOCAL ROLE uygulama;",
-                "SET LOCAL ROLE uygulama_kimlik_giris;"
-            )
+        sql = (
+            Path("veritabani/testler") / ad
+        ).read_text(encoding="utf-8-sig")
 
         for tablo, sutun in (
             ("kullanici", "kullanici_id"),

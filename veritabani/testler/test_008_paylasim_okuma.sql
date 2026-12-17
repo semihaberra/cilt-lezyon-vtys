@@ -30,6 +30,12 @@ VALUES
     (9102, U&'y\00FCklenen', 10, 9001),
     (9103, U&'y\00FCklenen', 10, 9002);
 
+UPDATE public.kullanici
+SET kvkk_onay_zamani = NOW()
+WHERE kullanici_id IN (9003, 9004, 9007)
+  AND rol = 'hasta'
+  AND aktif_mi = TRUE;
+
 SET LOCAL ROLE uygulama;
 SET LOCAL app.rol = 'hekim';
 SET LOCAL app.kullanici_id = '9001';

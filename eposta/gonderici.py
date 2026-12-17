@@ -1,11 +1,12 @@
 """
-E-posta göndericisi (FR-58, FR-63, NFR-28, NFR-31).
+E-posta göndericisi (FR-58, FR-62, FR-63, NFR-28, NFR-31).
 
-Kuyruktaki "bekliyor" kayıtlarını 012'deki fonksiyonlarla alır, SMTP
+Kuyruktaki "bekliyor" kayıtlarını 012 ve 018'deki fonksiyonlarla alır, SMTP
 (Gmail) üzerinden gönderir ve sonucu kaydeder. Veritabanına
-eposta_gonderici rolüyle bağlanır; bu rolün yapabildiği her şey üç
+eposta_gonderici rolüyle bağlanır; bu rolün yapabildiği her şey dört
 fonksiyondan ibarettir, tablolara doğrudan erişimi yoktur:
-    eposta_bekleyenleri_al, davet_anahtari_kaydet, eposta_sonucu_kaydet
+    eposta_bekleyenleri_al, eposta_gonderim_denetle,
+    davet_anahtari_kaydet, eposta_sonucu_kaydet
 
 Çalıştırma (proje kök klasöründen):
     python -m eposta.gonderici              # bir tur: bekleyenleri bir kez dener
@@ -20,6 +21,14 @@ Ortam değişkenleri (.env):
                              (http:// yalnızca localhost için kabul edilir)
     SMTP_SUNUCU, SMTP_PORT   isteğe bağlı (varsayılan smtp.gmail.com, 587)
     POSTGRES_HATA_DSN        isteğe bağlı; hata_yonetimi.hata_kaydet kullanır
+
+Gönderim koşulu (018):
+    Her kayıt, gönderilmeden hemen önce ve gönderimle AYNI işlemde yeniden
+    denetlenir. Hasta hesabı pasifleştirildiyse ya da e-postanın bağlı
+    olduğu paylaşım geri alındıysa e-posta gönderilmez, kayıt "iptal"
+    olur (deneme sayılmaz, hata kaydı yazılmaz). Denetim ile SMTP gönderimi
+    arasındaki birkaç saniyelik pencere bilerek bırakılmıştır; gerekçesi
+    018_eposta_gonderim_kosullari.sql dosyasının başındadır.
 
 Hata türleri:
     Kalıcı hata (SMTP 5xx: adres reddedildi vb.) ya da geçersiz ileti:
@@ -85,9 +94,10 @@ TUR_SINIRI = 50
 # Aynı anda yalnızca bir gönderici çalışsın (PostgreSQL danışma kilidi)
 GONDERICI_KILIT_ANAHTARI = 58_000_012
 
-# eposta_sonucu_kaydet'in döndürdüğü durumlar
+# Kuyruktaki durumlar (eposta_sonucu_kaydet ve eposta_gonderim_denetle)
 DURUM_GONDERILDI = "gönderildi"
 DURUM_HATA = "hata"
+DURUM_IPTAL = "iptal"
 
 # Veritabanına sonuç yazılmayan durumlar
 SONUC_ATLANDI = "atlandi"
@@ -354,6 +364,16 @@ def bekleyenleri_al(con: psycopg.Connection, sinir: int) -> list[dict]:
         ).fetchall()
 
 
+def gonderime_uygun_mu(con: psycopg.Connection, eposta_id: int) -> bool:
+    """018: hasta etkin ve paylaşım geri alınmamışsa TRUE. Değilse kayıt
+    veritabanında "iptal" yapılır ve FALSE döner. Açık bir işlem içinde
+    çağrılmalıdır (kuyruk satırı kilitlenir)."""
+    return con.execute(
+        "SELECT public.eposta_gonderim_denetle(%s) AS uygun",
+        (eposta_id,)
+    ).fetchone()["uygun"]
+
+
 # ---------------------------------------------------------------------------
 # Kuyruk işleme
 # ---------------------------------------------------------------------------
@@ -365,6 +385,7 @@ class TurSonucu:
     hataya_dusen: int = 0
     gecici: int = 0
     atlanan: int = 0
+    iptal: int = 0
     sistemsel_hata: str | None = None
 
     def ozet(self) -> str:
@@ -373,7 +394,8 @@ class TurSonucu:
             f"yeniden denenecek={self.yeniden_denenecek}, "
             f"hataya düşen={self.hataya_dusen}, "
             f"geçici hata={self.gecici}, "
-            f"atlanan={self.atlanan}"
+            f"atlanan={self.atlanan}, "
+            f"iptal={self.iptal}"
         )
         if self.sistemsel_hata:
             metin += f", SİSTEMSEL HATA={self.sistemsel_hata}"
@@ -386,19 +408,29 @@ def tek_kaydi_isle(
     smtp,
     kayit: dict
 ) -> str:
-    """Kaydın yeni durumunu (gönderildi / bekliyor / hata) ya da SONUC_GECICI,
-    SONUC_ATLANDI döndürür. Sistemsel SMTP hatasında SistemselSmtpHatasi
-    yükseltir."""
+    """Kaydın yeni durumunu (gönderildi / bekliyor / hata / iptal) ya da
+    SONUC_GECICI, SONUC_ATLANDI döndürür. Sistemsel SMTP hatasında
+    SistemselSmtpHatasi yükseltir."""
 
     eposta_id = kayit["eposta_id"]
     hata = None
 
     try:
-        if kayit["tur"] == "davet":
-            anahtar, ozet = davet_anahtari_uret()
-            # Özetin yazılması ve e-postanın gönderimi tek işlemde: SMTP hata
-            # verirse işlem geri alınır, hastanın önceki bağlantısı bozulmaz.
-            with con.transaction():
+        # Denetim, (davette) anahtarın yazılması ve gönderim tek işlemde:
+        #  - denetim uygun değilse iptal bu işlemle kalıcı olur, e-posta gitmez;
+        #  - SMTP hata verirse işlem geri alınır, hastanın önceki bağlantısı
+        #    bozulmaz.
+        with con.transaction():
+            if not gonderime_uygun_mu(con, eposta_id):
+                logger.info(
+                    "eposta_id=%s iptal edildi: hasta hesabı pasif ya da "
+                    "paylaşım geri alınmış",
+                    eposta_id
+                )
+                return DURUM_IPTAL
+
+            if kayit["tur"] == "davet":
+                anahtar, ozet = davet_anahtari_uret()
                 son_tarih = con.execute(
                     "SELECT public.davet_anahtari_kaydet(%s, %s) AS son_tarih",
                     (eposta_id, ozet)
@@ -409,14 +441,12 @@ def tek_kaydi_isle(
                     f"{ayarlar.uygulama_adresi}/?davet={anahtar}",
                     son_tarih
                 )
-                smtp.gonder(
-                    ileti_olustur(ayarlar, kayit["alici_eposta"], konu, govde)
+            else:
+                konu, govde = bildirim_iletisi(
+                    kayit["alici_ad_soyad"],
+                    ayarlar.uygulama_adresi
                 )
-        else:
-            konu, govde = bildirim_iletisi(
-                kayit["alici_ad_soyad"],
-                ayarlar.uygulama_adresi
-            )
+
             smtp.gonder(
                 ileti_olustur(ayarlar, kayit["alici_eposta"], konu, govde)
             )
@@ -494,6 +524,8 @@ def bir_tur(ayarlar: Ayarlar, smtp_fabrikasi=SmtpOturumu) -> TurSonucu:
                     sonuc.atlanan += 1
                 elif durum == SONUC_GECICI:
                     sonuc.gecici += 1
+                elif durum == DURUM_IPTAL:
+                    sonuc.iptal += 1
                 elif durum == DURUM_GONDERILDI:
                     sonuc.gonderilen += 1
                 elif durum == DURUM_HATA:
@@ -548,6 +580,8 @@ def veritabani_hatasini_kaydet(hata: psycopg.Error) -> str:
 # ---------------------------------------------------------------------------
 
 def kuru_calistir(ayarlar: Ayarlar):
+    """Bekleyenleri listeler. Gönderim koşulu (018) burada denetlenmez;
+    listede, gönderim sırasında iptal edilecek kayıtlar da görünebilir."""
     with baglan(ayarlar) as con:
         # force_rollback: tür düzeltmesi ve kilitler geri alınır,
         # veritabanında hiçbir şey değişmez.
@@ -642,7 +676,7 @@ def main(argv=None) -> int:
                         sistemsel_hatayi_kaydet(sonuc.sistemsel_hata)
 
                 if (sonuc.gonderilen or sonuc.yeniden_denenecek
-                        or sonuc.hataya_dusen or sonuc.gecici):
+                        or sonuc.hataya_dusen or sonuc.gecici or sonuc.iptal):
                     logger.info("Tur: %s", sonuc.ozet())
 
             son_hata = yeni_hata

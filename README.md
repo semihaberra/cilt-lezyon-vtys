@@ -114,6 +114,15 @@ python -m veritabani.qdrant.yukle veri/gercek vakalar_v5
 
 Her vektör boyut, sonlu değer ve birim uzunluk açısından denetlenir, yüklemeden sonra örnek noktalar geri okunur. Takma ad yalnızca bu doğrulamalardan sonra çevrilir; hata olursa yeni koleksiyon, takma adın ona bakmadığı kesinse silinir. Aynı adlı bir koleksiyon varsa komut reddeder (`--uzerine-yaz` ile bilerek ezilir, takma adlı koleksiyon yine korunur).
 
+Dışarıdan içe aktarılan yeni kayıtlar (FR-64, `veri/ice_aktarma/<zaman>_<dosya>/` klasörü: `kimlikler.csv`, `vektorler_clip.npy`, `vektorler_biomedclip.npy`, `kayitlar.json`) mevcut koleksiyona eklenir; yeni koleksiyon kurulmaz ve takma ad değişmez:
+
+```
+python -m veritabani.qdrant.yukle --ekle veri/ice_aktarma/<klasor> --kuru
+python -m veritabani.qdrant.yukle --ekle veri/ice_aktarma/<klasor>
+```
+
+`--kuru` yalnızca denetler. Klasörde `hazir.txt` (PostgreSQL yazımı onaylandı) yoksa ya da `DOGRULANMADI.txt` varsa yüklenmez. Dosyalardaki i. satır/kayıt aynı görüntüdür; sıra, sayı, alan adları, vektör boyutu/normu denetlenir. Qdrant'ta işlem olmadığı için önce tüm kimlikler koleksiyonda aranır: biri bile varsa hiçbir şey yüklenmez. Yükleme yarıda kesilirse yalnızca bu yüklemede eklenen noktalar silinir. Başarılı olursa klasöre `qdrant_yuklendi.txt` yazılır ve aynı klasör ikinci kez yüklenmez. Qdrant kimliği, ana yüklemeyle aynı `uuid5` kuralıyla üretilir; `genislik`/`yukseklik` yalnızca PostgreSQL'e gider, payload'a yazılmaz.
+
 ### Bağlantı testi
 
 ```
@@ -129,6 +138,7 @@ python testler/qdrant_baglanti.py
 python testler/qdrant_depo_test.py
 python testler/anlik_goruntu_test.py
 python testler/yukle_test.py
+python testler/ice_aktarma_test.py
 python testler/ilk_tercih_test.py
 ```
 

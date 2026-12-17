@@ -4,6 +4,9 @@
 #   python -m veritabani.qdrant.yukle <vektor_klasoru> <yeni_koleksiyon_adi>
 #   ornek: python -m veritabani.qdrant.yukle veri/gercek vakalar_v5
 #
+#   FR-64 (ice aktarma klasoru, mevcut koleksiyona ekleme):
+#   python -m veritabani.qdrant.yukle --ekle veri/ice_aktarma/<klasor> [--kuru]
+#
 # Guvenlik kurallari:
 #   * Var olan bir koleksiyonun uzerine, --uzerine-yaz verilmedikce yazilmaz.
 #   * Su an takma adla kullanilan koleksiyon hicbir kosulda silinmez.
@@ -11,10 +14,12 @@
 #   * Takma ad adimi hata verirse yeni koleksiyon, takma adin nereyi gosterdigi
 #     dogrulanmadan silinmez.
 import argparse
+import json
 import os
 import sys
 import time
 import uuid
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -233,20 +238,191 @@ def _hatadan_sonra_temizle(c, ad, alias, alias_adimi_basladi):
         print(f"UYARI: {ad} silinemedi ({e2}); elle sil.")
 
 
+# ---------------------------------------------------------------------------
+# FR-64: ice aktarma klasorunu MEVCUT koleksiyona ekleme
+# Klasor: kimlikler.csv, vektorler_clip.npy, vektorler_biomedclip.npy, kayitlar.json
+# (i. satir/kayit hep ayni goruntu). Qdrant'ta islem (transaction) yoktur; bu
+# yuzden once her sey dogrulanir, once tum kimlikler denetlenir, yarim kalirsa
+# yalnizca BU YUKLEMEDE eklenen noktalar silinir.
+HAZIR = "hazir.txt"              # PostgreSQL'e yazma onaylandi ve sayilar dogrulandi
+DOGRULANMADI = "DOGRULANMADI.txt"
+YUKLENDI = "qdrant_yuklendi.txt"
+# ust_veri.parquet'in 18 sutunu; kayitlar.json bunlari ayni adla tasir
+KAYIT_ALANLARI = ("goruntu_id", "veri_seti", "dosya_yolu", "hasta_id", "lezyon_id", "yas",
+                  "cinsiyet_kod", "bolge_kod", "bolge_orijinal", "teshis_kod",
+                  "teshis_orijinal", "kotu_huylu", "teshis", "bolge", "cinsiyet",
+                  "dosya_var", "kopya_asil_id", "kopya_mi")
+# PostgreSQL'e giden, Qdrant payload'inda tutulmayan alanlar
+PAYLOAD_DISI = ("genislik", "yukseklik")
+
+
+def ice_aktarma_oku(klasor):
+    """Klasoru okur ve dogrular; (kayitlar_df, clip, bio) doner. Hata: YuklemeHatasi."""
+    if not os.path.isdir(klasor):
+        raise YuklemeHatasi(f"{klasor} klasoru bulunamadi")
+    if os.path.isfile(os.path.join(klasor, DOGRULANMADI)):
+        raise YuklemeHatasi(f"{klasor} icinde {DOGRULANMADI} var: PostgreSQL yazimi dogrulanamadi, "
+                            "bu klasor yuklenmez.")
+    if not os.path.isfile(os.path.join(klasor, HAZIR)):
+        raise YuklemeHatasi(f"{klasor} icinde {HAZIR} yok: PostgreSQL yazimi onaylanmadan "
+                            "Qdrant'a yuklenmez.")
+    if os.path.isfile(os.path.join(klasor, YUKLENDI)):
+        raise YuklemeHatasi(f"{klasor} daha once yuklenmis ({YUKLENDI} var), tekrar yuklenmez.")
+    for dosya in ("kimlikler.csv", "vektorler_clip.npy", "vektorler_biomedclip.npy",
+                  "kayitlar.json"):
+        if not os.path.isfile(os.path.join(klasor, dosya)):
+            raise YuklemeHatasi(f"{klasor}/{dosya} bulunamadi")
+
+    tablo = pd.read_csv(os.path.join(klasor, "kimlikler.csv"))
+    if "goruntu_id" not in tablo.columns:
+        raise YuklemeHatasi("kimlikler.csv icinde 'goruntu_id' sutunu yok")
+    kimlikler = tablo["goruntu_id"].astype(str)
+    clip = np.load(os.path.join(klasor, "vektorler_clip.npy"))
+    bio = np.load(os.path.join(klasor, "vektorler_biomedclip.npy"))
+    vektorleri_dogrula(kimlikler, clip, bio)
+
+    try:
+        with open(os.path.join(klasor, "kayitlar.json"), encoding="utf-8") as f:
+            kayitlar = json.load(f)
+    except ValueError as e:
+        raise YuklemeHatasi(f"kayitlar.json okunamadi: {e}")
+    if not isinstance(kayitlar, list) or not all(isinstance(k, dict) for k in kayitlar):
+        raise YuklemeHatasi("kayitlar.json bir kayit listesi olmali")
+    if len(kayitlar) != len(kimlikler):
+        raise YuklemeHatasi(f"kayitlar.json'da {len(kayitlar)} kayit, kimlikler.csv'de "
+                            f"{len(kimlikler)} kimlik var")
+    izinli = set(KAYIT_ALANLARI) | set(PAYLOAD_DISI)
+    for i, (k, kid) in enumerate(zip(kayitlar, kimlikler)):
+        eksik = [a for a in KAYIT_ALANLARI if a not in k]
+        fazla = [a for a in k if a not in izinli]
+        if eksik or fazla:
+            raise YuklemeHatasi(f"kayit {i} ({kid}): eksik alan {eksik}, bilinmeyen alan {fazla}")
+        if str(k["goruntu_id"]) != kid:
+            raise YuklemeHatasi(f"kayit {i}: kayitlar.json'da {k['goruntu_id']}, "
+                                f"kimlikler.csv'de {kid}; siralar eslesmiyor")
+        if k["kopya_mi"] is not False:
+            raise YuklemeHatasi(f"kayit {i} ({kid}): kopya_mi false olmali, gelen {k['kopya_mi']!r}")
+    df = pd.DataFrame([{a: k[a] for a in KAYIT_ALANLARI} for k in kayitlar],
+                      columns=list(KAYIT_ALANLARI))
+    df["goruntu_id"] = kimlikler.to_numpy()
+    print("Okundu:", len(df), "kayit, vektorler ve kayit sirasi dogrulandi")
+    return df, clip, bio
+
+
+def _hedef_koleksiyon(c, koleksiyon, alias):
+    """Takma adi gercek koleksiyon adina cozer; iki adli vektor yapisini denetler."""
+    ad = koleksiyon or alias_hedefleri(c).get(alias)
+    if not ad:
+        raise YuklemeHatasi(f"'{alias}' takma adi yok; --koleksiyon ile bir koleksiyon ver.")
+    if not c.collection_exists(ad):
+        raise YuklemeHatasi(f"{ad} koleksiyonu bulunamadi")
+    vektorler = c.get_collection(ad).config.params.vectors
+    if not isinstance(vektorler, dict) or set(vektorler) != {"clip", "biomedclip"} \
+            or any(v.size != BOYUT for v in vektorler.values()):
+        raise YuklemeHatasi(f"{ad} koleksiyonunun vektor yapisi beklenenden farkli "
+                            f"(clip ve biomedclip, {BOYUT} boyut)")
+    return ad
+
+
+def _var_olanlar(c, ad, idler, parca=500):
+    var = []
+    for b in range(0, len(idler), parca):
+        sonuc = c.retrieve(ad, ids=idler[b:b + parca], with_payload=False, with_vectors=False)
+        var += [str(p.id) for p in sonuc]
+    return var
+
+
+def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
+    df, clip, bio = ice_aktarma_oku(klasor)
+    ad = _hedef_koleksiyon(c, koleksiyon, alias)
+    idler = [str(uuid.uuid5(AD_ALANI, g)) for g in df["goruntu_id"]]
+
+    # Qdrant'ta islem yok: tek bir kimlik bile varsa HICBIR SEY yuklenmez
+    var = set(_var_olanlar(c, ad, idler))
+    if var:
+        ornek = [g for g, i in zip(df["goruntu_id"], idler) if i in var][:5]
+        raise YuklemeHatasi(f"{len(var)} kimlik {ad} koleksiyonunda zaten var, hicbir sey "
+                            f"yuklenmedi. Ornek: {ornek}")
+    onceki = c.count(ad, exact=True).count
+    print(f"Hedef: {ad} (simdi {onceki} nokta), eklenecek: {len(df)}, hepsi yeni kimlik")
+    if kuru:
+        print("KURU CALISMA: hicbir sey yuklenmedi.")
+        return
+
+    kayit_listesi = df.to_dict("records")
+    try:
+        t0 = time.perf_counter()
+        for b in range(0, len(df), 256):
+            noktalar = [
+                m.PointStruct(
+                    id=idler[i],
+                    vector={"clip": clip[i].tolist(), "biomedclip": bio[i].tolist()},
+                    payload=payload_hazirla(kayit_listesi[i]),
+                )
+                for i in range(b, min(b + 256, len(df)))
+            ]
+            c.upsert(ad, points=noktalar, wait=True)
+        print("Yukleme: %.1f sn" % (time.perf_counter() - t0))
+        sonra = c.count(ad, exact=True).count
+        if sonra != onceki + len(df):
+            raise RuntimeError(f"Nokta sayisi uyusmuyor: {sonra}, beklenen {onceki + len(df)}")
+        ornek_dogrula(c, ad, df, clip, bio)
+        print("Ornek noktalar geri okunup dogrulandi")
+    except Exception as e:
+        print("HATA:", e)
+        # yalnizca bu yuklemede eklenmis (onceden var olmadigi denetlenmis) noktalari geri al
+        try:
+            c.delete(ad, points_selector=m.PointIdsList(points=idler), wait=True)
+            kalan = c.count(ad, exact=True).count
+            print(f"Bu yuklemede eklenen noktalar silindi; koleksiyonda {kalan} nokta var "
+                  f"(baslangic: {onceki}).")
+        except Exception as e2:
+            print(f"UYARI: geri alma tamamlanamadi ({e2}); {ad} icindeki bu klasorun "
+                  "kimliklerini elle denetle. Klasore isaret dosyasi yazilmadi.")
+        raise
+
+    try:
+        with open(os.path.join(klasor, YUKLENDI), "w", encoding="utf-8") as f:
+            f.write(f"koleksiyon: {ad}\nnokta: {len(df)}\nonceki: {onceki}\nsonraki: {sonra}\n"
+                    f"zaman: {datetime.now().isoformat(timespec='seconds')}\n")
+    except OSError as e:
+        print(f"UYARI: yukleme dogrulandi ama {YUKLENDI} yazilamadi ({e}); "
+              "klasoru tekrar yukleme (kimlikler var oldugu icin zaten reddedilir).")
+    print(f"Tamam: {len(df)} nokta eklendi, {ad} simdi {sonra} nokta.")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Vektorleri ve payload'i Qdrant'a yukler.")
-    ap.add_argument("klasor", help="kimlikler.csv ve vektorler_*.npy klasoru, orn. veri/gercek")
-    ap.add_argument("ad", help="olusturulacak koleksiyon adi, orn. vakalar_v5")
+    ap.add_argument("klasor", help="kimlikler.csv ve vektorler_*.npy klasoru, orn. veri/gercek "
+                                   "(--ekle ile: ice aktarma klasoru)")
+    ap.add_argument("ad", nargs="?", help="olusturulacak koleksiyon adi, orn. vakalar_v5 "
+                                          "(--ekle ile verilmez)")
     ap.add_argument("--alias", default=ALIAS)
     ap.add_argument("--ust-veri", default=UST_VERI)
     ap.add_argument("--uzerine-yaz", action="store_true",
                     help="ayni adli, takma adla kullanilmayan koleksiyonu silip yeniden kur")
+    ap.add_argument("--ekle", action="store_true",
+                    help="FR-64: klasoru mevcut koleksiyona ekle (yeni koleksiyon kurmaz)")
+    ap.add_argument("--koleksiyon", help="--ekle ile: hedef koleksiyon (bos: takma adin hedefi)")
+    ap.add_argument("--kuru", action="store_true",
+                    help="--ekle ile: yalniz denetle, hicbir sey yukleme")
     a = ap.parse_args(argv)
+    if a.ekle:
+        if a.ad or a.uzerine_yaz:
+            ap.error("--ekle ile koleksiyon adi ve --uzerine-yaz verilmez")
+    else:
+        if not a.ad:
+            ap.error("koleksiyon adi gerekli (ya da --ekle kullan)")
+        if a.koleksiyon or a.kuru:
+            ap.error("--koleksiyon ve --kuru yalniz --ekle ile kullanilir")
     load_dotenv()
     c = QdrantClient(url=os.getenv("QDRANT_URL", "http://localhost:6333"),
                      api_key=os.getenv("QDRANT_ANAHTAR"), timeout=600)
     try:
-        yukle(c, a.klasor, a.ad, a.alias, a.ust_veri, a.uzerine_yaz)
+        if a.ekle:
+            ice_aktarma_ekle(c, a.klasor, a.koleksiyon, a.alias, a.kuru)
+        else:
+            yukle(c, a.klasor, a.ad, a.alias, a.ust_veri, a.uzerine_yaz)
     except YuklemeHatasi as e:
         sys.exit(f"HATA: {e}")
 

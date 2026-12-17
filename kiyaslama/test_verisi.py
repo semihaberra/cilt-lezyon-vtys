@@ -1,3 +1,8 @@
+# ESKI DENEY BETIGI (SENTETIK VERI): rapordaki sonuclar BUNDAN CIKMAZ.
+# Bu dosya sahte (rastgele) vektorlerle olcek denemesi yapar. Gercek kiyaslama
+# (CLIP, 41.639 hold-out vektor, 1000 sorgu) gercek vektor klasorunden calisir:
+#   veri/gercek/kimlikler.csv, vektorler_clip.npy, vektorler_biomedclip.npy
+# Gercek vektorlerle yukleme: python -m veritabani.qdrant.yukle (bkz. README).
 # FR-53, DBR-117 - DBR-119, NFR-26: kiyaslama test verisi (sabit tohum)
 import os
 import time
@@ -42,6 +47,7 @@ def dogru_komsular(veri, sorgular, k=K, parca=100):
 
 
 if __name__ == "__main__":
+    print("UYARI: sentetik (rastgele) vektorler uretiliyor; sonuclar rapora girmez.")
     os.makedirs(CIKTI, exist_ok=True)
     t0 = time.perf_counter()
 
@@ -56,4 +62,4 @@ if __name__ == "__main__":
 
     print("veri:", veri.shape, "sorgu:", sorgular.shape, "dogru:", dogru.shape)
     print("norm kontrolu (1.0 olmali):", float(np.linalg.norm(veri[0])))
-    print("sure: %.1f sn" % (time.perf_counter() - t0))
+    print("sure: %.1f sn" % (time.perf_counter() - t0))

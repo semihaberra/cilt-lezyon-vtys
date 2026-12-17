@@ -26,7 +26,7 @@ EF_CONSTRUCT = 64
 KOLONLAR = ["surum", "indeks_turu", "parametreler", "niceleme", "satir_sayisi", "eszamanli_istemci",
             "filtre_seciciligi", "ortalama_ms", "p95_ms", "p99_ms", "sorgu_sn", "recall_10",
             "olusturma_suresi_s", "disk_boyutu_bayt", "bellek_kullanimi_bayt"]
-BOS_OLAMAZ = [k for k in KOLONLAR if k not in ("niceleme", "filtre_seciciligi")]
+BOS_OLAMAZ = [k for k in KOLONLAR if k not in ("niceleme", "filtre_seciciligi", "bellek_kullanimi_bayt")]
 # int8 oversampling varyantlari ayni koleksiyonu kullanir: kurulum suresi ve bellek tek kez olculur
 AYNI_KOLEKSIYON = {"qdrant_int8_os2": "qdrant_int8", "qdrant_int8_os3": "qdrant_int8"}
 OVERSAMPLING = {"qdrant_int8": 1.0, "qdrant_int8_os2": 2.0, "qdrant_int8_os3": 3.0, "qdrant_int8_disk": 3.0}

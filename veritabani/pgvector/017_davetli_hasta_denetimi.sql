@@ -1,3 +1,9 @@
+-- FR-67: Bu migration, 008_paylasim_fonksiyonlari.sql
+-- dosyasindaki paylasim_olustur fonksiyonunun yerini alir.
+-- Fonksiyonun 017 surumundeki guncel tanimi bu dosyadadir.
+-- Gelecekteki davranis degisiklikleri yeni migration ile yapilmalidir.
+-- Yalnizca 008 dosyasinin degistirilmesi yeterli degildir.
+
 
 BEGIN;
 

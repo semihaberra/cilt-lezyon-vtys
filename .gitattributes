@@ -1,0 +1,4 @@
+# Yedekleme betikleri bash'te çalışır; Windows'un CRLF satır sonu bash'i bozar.
+# Bu dosyalar her işletim sisteminde LF satır sonuyla kalmalı.
+veritabani/yedekleme/*.sh text eol=lf
+veritabani/yedekleme/*.sql text eol=lf

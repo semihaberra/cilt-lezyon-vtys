@@ -5,6 +5,9 @@ dosyasını üretir.
 Kopya listesi kopya_listesi.py ile üretilir: ISIC'in resmi kopya listesi (425 çift) + vektör
 taramasıyla bulunup piksel düzeyinde doğrulanan ek çiftler (11 çift) = 436 kopya.
 
+Denetimlerden biri başarısız olursa (görüntü dosyası bulunamayan satır, iki kez geçen görüntü
+kimliği, kopya listesiyle tutmayan kopya sayısı, kopya zinciri) hata verilir ve parquet yazılmaz.
+
 Çalıştırma (proje klasöründen):  python -m goruntu_isleme.veri_hazirla
 """
 from pathlib import Path
@@ -97,15 +100,29 @@ def kopya_isaretle(ust: pd.DataFrame) -> pd.DataFrame:
 
 
 def kontrol_et(ust: pd.DataFrame) -> None:
+    """Sayıları yazdırır; veri tutarsızsa hata verir, böylece parquet yazılmaz."""
+    dosyasiz = ust.loc[~ust["dosya_var"], "goruntu_id"]
+    tekrar = ust.loc[ust["goruntu_id"].duplicated(keep=False), "goruntu_id"].unique()
+
     print("Veri setine göre satır sayısı:")
     print(ust["veri_seti"].value_counts().to_string())                          # 33126 ve 10015 olmalı
-    print("Dosyası olmayan satır      :", (~ust["dosya_var"]).sum())            # 0 olmalı
+    print("Dosyası olmayan satır      :", len(dosyasiz))                        # 0 olmalı
     print("İki sette ortak görüntü    :", ust["goruntu_id"].duplicated().sum()) # 0 olmalı
     print("Eşlenmeyen HAM bölgesi     :",
           list(ust.loc[ust["bolge_orijinal"].notna() & ust["bolge_kod"].isna(), "bolge_orijinal"].unique()))
     for kod, tr in [("teshis_kod", "teshis"), ("bolge_kod", "bolge"), ("cinsiyet_kod", "cinsiyet")]:
         print(f"Çevrilemeyen {kod:13}:", list(ust.loc[ust[kod].notna() & ust[tr].isna(), kod].unique()))
     print()
+
+    # Dosyası olmayan satırın vektörü üretilemez (NFR-05); iki kez geçen kimlik birincil anahtarı bozar
+    if len(dosyasiz):
+        raise ValueError(
+            f"Görüntü dosyası bulunamayan {len(dosyasiz)} satır var (ilk 10: {dosyasiz.head(10).tolist()}). "
+            "veri/ altındaki görüntü klasörlerini kontrol edin; parquet yazılmadı.")
+    if len(tekrar):
+        raise ValueError(
+            f"Birden çok satırda geçen {len(tekrar)} görüntü kimliği var (ilk 10: {list(tekrar[:10])}); "
+            "parquet yazılmadı.")
 
     beklenen_kopya = len(kopya_listesini_oku())                                  # 436
     kopya_sayisi = int(ust["kopya_mi"].sum())

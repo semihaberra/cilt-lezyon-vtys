@@ -9,8 +9,11 @@
 #      değil sunucuya aittir; pg_dump onları almaz.
 #   3. Veritabanını yedekler (pg_dump, özel biçim, sıkıştırılmış).
 #   4. Yedeğin okunabildiğini denetler (pg_restore --list).
-#   5. Parmak izini yeniden alır; yedek sırasında veritabanına yazıldıysa
-#      parmak izi yedekle eşleşmeyeceği için yedeği geçersiz sayar.
+#   5. Parmak izini yeniden alır; iki parmak izi farklıysa yedek sırasında
+#      veritabanına yazılmış demektir ve yedek geçersiz sayılır. Eşleşmeleri
+#      ise yazma olmadığını KANITLAMAZ (arada yazılıp geri alınan bir değişiklik
+#      görünmez; roller ve veritabanı ayrı anlarda alınır). Bu yüzden yedek,
+#      uygulama veritabanına yazmıyorken alınmalıdır.
 #   6. Dosyaların SHA-256 özetlerini yazar (geri yüklemede bütünlük denetimi).
 #
 # Kullanım (proje kök klasöründen):
@@ -20,9 +23,9 @@
 # Yedeklerin yazılacağı klasör:
 #   YEDEK_KLASORU ortam değişkeniyle seçilir; verilmezse <proje>/veri/yedekler.
 #   Yedekler kişisel sağlık verisi içerir. .gitignore yedeklerin depoya
-#   girmesini engeller, ama proje klasörü OneDrive, Dropbox gibi bir bulut
-#   eşitleme klasöründeyse buluta yüklenmelerini ENGELLEMEZ. Bu durumda
-#   eşitlenmeyen bir klasör verin, örneğin:
+#   girmesini engeller, ama buluta yüklenmelerini engellemez. Klasör yolu
+#   OneDrive, Dropbox, Google Drive ya da iCloud içinde görünüyorsa betik
+#   hiçbir şey yazmadan durur; eşitlenmeyen bir klasör verin, örneğin:
 #     YEDEK_KLASORU="$HOME/vtys_yedekler" bash veritabani/yedekleme/yedekle.sh
 #
 # Her yedek <YEDEK_KLASORU>/<veritabani>_<YYYYMMDD_HHMMSS>[_N]/ altına yazılır.
@@ -56,6 +59,22 @@ bolum() {
     sed -n "/^## $1/,/^## /{/^## /!p}" "$2"
 }
 
+# Yedekler kişisel sağlık verisi içerir; bulut eşitleme klasörüne yazılmaz.
+# Karar klasör adına göre verilir: adı bilinen eşitleme klasörlerini yakalar,
+# her eşitleme aracını değil.
+bulut_klasoru_denetle() {
+    case "${1,,}" in
+        *onedrive*|*dropbox*|*"google drive"*|*googledrive*|*icloud*)
+            echo "HATA: Yedek klasörü bir bulut eşitleme klasöründe görünüyor:" >&2
+            echo "      $1" >&2
+            echo "      Yedekler kişisel sağlık verisi içerir; buluta yüklenmemeleri için yedek alınmadı." >&2
+            echo "      Eşitlenmeyen bir klasör verin, örneğin:" >&2
+            echo "        YEDEK_KLASORU=\"\$HOME/vtys_yedekler\" bash veritabani/yedekleme/yedekle.sh" >&2
+            exit 1
+            ;;
+    esac
+}
+
 # --- Ön denetimler ---------------------------------------------------
 [[ "$VERITABANI" =~ ^[a-z_][a-z0-9_]*$ ]] || hata "Geçersiz veritabanı adı: $VERITABANI"
 
@@ -70,18 +89,16 @@ docker exec "$KONTEYNER" pg_isready -U postgres -q \
 umask 077
 
 YEDEK_KOKU="${YEDEK_KLASORU:-$PROJE_KLASORU/veri/yedekler}"
-mkdir -p "$YEDEK_KOKU" || hata "Yedek klasörü oluşturulamadı: $YEDEK_KOKU"
-YEDEK_KOKU="$(cd "$YEDEK_KOKU" && pwd)"
 
-# Bulut eşitleme klasörü uyarısı (durdurmaz; kararı kullanıcıya bırakır)
-case "${YEDEK_KOKU,,}" in
-    *onedrive*|*dropbox*|*"google drive"*|*googledrive*|*icloud*)
-        echo "UYARI: Yedek klasörü bir bulut eşitleme klasöründe görünüyor:" >&2
-        echo "       $YEDEK_KOKU" >&2
-        echo "       Yedekler kişisel sağlık verisi içerir ve buluta yüklenebilir." >&2
-        echo "       Eşitlenmeyen bir klasör için YEDEK_KLASORU değişkenini kullanın." >&2
-        ;;
-esac
+# Klasör oluşturulmadan önce: bulut klasöründe boş bir klasör bile açılmasın.
+bulut_klasoru_denetle "$YEDEK_KOKU"
+
+mkdir -p "$YEDEK_KOKU" || hata "Yedek klasörü oluşturulamadı: $YEDEK_KOKU"
+YEDEK_KOKU="$(cd "$YEDEK_KOKU" && pwd -P)"
+
+# Bağlantılar çözüldükten sonra yeniden: adında "onedrive" geçmeyen ama
+# eşitleme klasörüne giden bir bağlantı da yakalansın.
+bulut_klasoru_denetle "$YEDEK_KOKU"
 
 # Benzersiz klasör: mkdir tek adımda ya oluşturur ya da "zaten var" der.
 # İki yedek aynı saniyede başlasa bile biri klasörü alır, diğeri _2'yi dener.

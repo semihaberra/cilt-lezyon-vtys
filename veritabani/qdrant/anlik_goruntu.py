@@ -6,7 +6,8 @@
 #     -> veri/yedek/<ad>.snapshot ve <ad>.snapshot.json (sayilar + sha256) olusur
 # Baska bir Qdrant'a yukle (hedefin .env'indeki QDRANT_URL ve YAZMA anahtari gerekir):
 #     python -m veritabani.qdrant.anlik_goruntu yukle veri/yedek/<ad>.snapshot
-#     -> koleksiyon geri yuklenir, 'vakalar' takma adi baglanir, sayilar .json ile karsilastirilir
+#     -> koleksiyon geri yuklenir, sayilar .json ile karsilastirilir, DOGRULAMADAN SONRA 'vakalar' takma adi baglanir
+#     (hedef koleksiyon zaten varsa reddeder; bilerek yazmak icin --uzerine-yaz)
 # Anlik goruntu dosyasi yuzlerce MB olabilir: depoya (git) EKLEME, Drive gibi bir yerden paylas.
 import argparse
 import datetime
@@ -115,7 +116,17 @@ def al(koleksiyon: str, klasor: Path) -> Path:
     return hedef
 
 
-def yukle(dosya: Path, koleksiyon: str | None, takma_ad: str):
+def _koleksiyon_var(ad: str) -> bool:
+    return bool(_istek("GET", f"/collections/{ad}/exists").json()["result"]["exists"])
+
+
+def _alias_hedefi(takma_ad: str) -> str | None:
+    mevcut = {a["alias_name"]: a["collection_name"]
+              for a in _istek("GET", "/aliases").json()["result"]["aliases"]}
+    return mevcut.get(takma_ad)
+
+
+def yukle(dosya: Path, koleksiyon: str | None, takma_ad: str, uzerine_yaz: bool = False):
     meta_yolu = Path(str(dosya) + ".json")
     meta = json.loads(meta_yolu.read_text(encoding="utf-8")) if meta_yolu.exists() else None
     if meta:
@@ -125,20 +136,32 @@ def yukle(dosya: Path, koleksiyon: str | None, takma_ad: str):
             print(f"UYARI: anlik goruntu Qdrant {meta['qdrant_surumu']} ile alinmis, bu sunucu {_surum()}. "
                   "Ayni surumde (docker-compose.yml) calistirmak en guvenlisi.")
     hedef = koleksiyon or (meta["koleksiyon"] if meta else dosya.name.split("-")[0])
-    print(f"'{hedef}' koleksiyonu geri yukleniyor (varsa uzerine yazilir)...")
+    mevcut_alias = _alias_hedefi(takma_ad)
+    # Var olan bir koleksiyonun (ozellikle takma adin baktigi koleksiyonun) uzerine sessizce yazilmaz.
+    if _koleksiyon_var(hedef) and not uzerine_yaz:
+        sys.exit(f"HATA: '{hedef}' koleksiyonu zaten var, uzerine yazilmaz. Yeni bir ad ver "
+                 f"(--koleksiyon {hedef}_yeni) ya da bilerek yazmak icin --uzerine-yaz ekle.")
+    if meta is None and mevcut_alias not in (None, hedef):
+        sys.exit(f"HATA: '{takma_ad}' takma adi '{mevcut_alias}' koleksiyonuna bakiyor ve anlik goruntunun "
+                 ".json dosyasi yok; sayilar dogrulanamadigi icin takma ad degistirilmez.")
+    print(f"'{hedef}' koleksiyonu geri yukleniyor...")
     with open(dosya, "rb") as f:
         _istek("POST", f"/collections/{hedef}/snapshots/upload", params={"priority": "snapshot", "wait": "true"},
                files={"snapshot": (dosya.name, f)})
-    if not _alias_var(takma_ad, hedef):
-        _istek("POST", "/collections/aliases", json={"actions": [
-            {"create_alias": {"collection_name": hedef, "alias_name": takma_ad}}]})
     sayilar = _sayilar(hedef)
-    print(f"Yuklendi: {hedef} (takma ad: {takma_ad})  {sayilar}")
+    print(f"Yuklendi: {hedef}  {sayilar}")
+    # Takma ad, sayilar dogrulanmadan DEGISTIRILMEZ. Sayilar tutmazsa koleksiyon silinmez, takma ad yerinde kalir.
     if meta:
         beklenen = {k: meta[k] for k in ("toplam", "kopya", "aranabilir")}
         if sayilar != beklenen:
-            sys.exit(f"HATA: sayilar uyusmuyor. Beklenen {beklenen}, bulunan {sayilar}")
+            sys.exit(f"HATA: sayilar uyusmuyor. Beklenen {beklenen}, bulunan {sayilar}. "
+                     f"'{takma_ad}' takma adi degistirilmedi (hala '{mevcut_alias}'). '{hedef}' koleksiyonunu "
+                     "incele; gerekirse elle sil.")
         print("Dogrulama tamam: sayilar anlik goruntuyle ayni.")
+    if not _alias_var(takma_ad, hedef):
+        _istek("POST", "/collections/aliases", json={"actions": [
+            {"create_alias": {"collection_name": hedef, "alias_name": takma_ad}}]})
+    print(f"Takma ad '{takma_ad}' -> '{hedef}'")
 
 
 def _alias_var(takma_ad: str, hedef: str) -> bool:
@@ -162,13 +185,15 @@ def main():
     y.add_argument("dosya", type=Path)
     y.add_argument("--koleksiyon", default=None, help="hedef koleksiyon adi (varsayilan: anlik goruntudeki ad)")
     y.add_argument("--takma-ad", default=TAKMA_AD)
+    y.add_argument("--uzerine-yaz", action="store_true",
+                   help="hedef koleksiyon zaten varsa uzerine yaz (varsayilan: reddet)")
     s = p.parse_args()
     if s.komut == "al":
         al(s.koleksiyon, s.klasor)
     else:
         if not s.dosya.exists():
             sys.exit(f"HATA: {s.dosya} bulunamadi")
-        yukle(s.dosya, s.koleksiyon, s.takma_ad)
+        yukle(s.dosya, s.koleksiyon, s.takma_ad, s.uzerine_yaz)
 
 
 if __name__ == "__main__":

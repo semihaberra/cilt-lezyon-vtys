@@ -1,7 +1,7 @@
 # PostgreSQL Gereksinim ve Dosya Eslestirmesi
 
 Hazirlayan: Nehir Mani
-Guncelleme: 16 Aralik 2026
+Guncelleme: 17 Aralik 2026
 
 Durumlar:
 - Hazir: Uygulanmis ve ilgili kontroller yapilmis.
@@ -13,8 +13,8 @@ Durumlar:
 | Gereksinim | Dosya | Durum |
 |---|---|---|
 | DBR-01 - DBR-16 Varliklar | 002_tablolar.sql, 014-016 SQL, ER diyagrami | ERD guncellendi; nehir/erd-final, c4c6b35 |
-| DBR-45 Ust veri dogrulama | ortak_veri_kontrol.py | Hazir |
-| FR-49 Ust veri kontrolu | ortak_veri_kontrol.py | Hazir |
+| DBR-45 Ust veri dogrulama | veri-dogrulama/ortak_veri_kontrol.py | 43141 goruntu dogrulandi |
+| FR-49 Ust veri kontrolu | veri-dogrulama/ortak_veri_kontrol.py | 436 kopyalik ortak listeyle dogrulandi |
 | NFR-05 Veri butunlugu | 002_tablolar.sql, 003_kisitlar.sql | Hazir |
 | NFR-21 Surumlu sema | Numarali SQL betikleri | Hazir |
 | FR-08 Sorgu ve sonuc kaydi | sorgu_kayit.py, rrf_kayit.py | SQL ve entegrasyon testleri basarili |
@@ -87,7 +87,7 @@ uretilmemistir.
 - performans_on_deneyleri.md
 - sorgu_plani_incelemeleri.md
 
-Birlesik kurulum: 16 SQL betigi, 17 tablo; 105/105 SQL davranis testi basarili.
+Birlesik kurulum: 17 SQL betigi, 17 tablo; 109/109 SQL davranis testi basarili.
 Veri butunlugu: 20 yabanci anahtar, 0 yetim kayit.
 Vektorler: 86282 kayit, tumu 512 boyutlu.
 Hata yonetimi: onceki 53 kontrol ve guncel Qdrant entegrasyon testleri basarili.
@@ -125,7 +125,7 @@ karsilandigina dair nihai kabul belgesi degildir.
 | FR-59 Hasta ozeti | SQL fonksiyonu hazir |
 | FR-62 Paylasimi geri alma | RLS kontrollu SQL guncellemesi test edildi |
 | FR-63 E-posta bildirimi | Veritabani tetikleyicisi hazir |
-| FR-67 Denetim kaydi | Olusturma, goruntuleme, geri alma ve hesap islemleri SQL destegi hazir |
+| FR-67 Denetim kaydi | Davetli hasta hesabi dahil olusturma, goruntuleme, geri alma ve hesap islemleri SQL destegi test edildi |
 | NFR-28 Hasta veri gizliligi | SQL listeleme testleri basarili |
 
 Yeni fonksiyonlar:
@@ -185,7 +185,7 @@ Bu dosyalar GitHub deposuna eklenmemistir.
 | FR-14, FR-19 | 007_davet_kullanici.sql | Yonetici hesap fonksiyonlari hazir |
 | FR-15 | 015_kullanici_hesap_fonksiyonlari.sql | Giris SQL altyapisi test edildi |
 | FR-17 | 015_kullanici_hesap_fonksiyonlari.sql | Sifre degistirme test edildi |
-| FR-67 | 007, 008, 015, 016 SQL | Denetim kayitlari test edildi |
+| FR-67 | 007, 008, 012, 015, 016, 017 SQL | Denetim kayitlari test edildi |
 | FR-68 | 015_kullanici_hesap_fonksiyonlari.sql | Silme talebi test edildi; talebin islenmesi bekliyor |
 | NFR-30 | 015_kullanici_hesap_fonksiyonlari.sql | KVKK onay kaydi ve RLS erisim kontrolu test edildi (14/14) |
 | FR-69 | 016_sistem_ayarlari.sql | Sistem ayari test edildi |
@@ -222,11 +222,11 @@ ekip entegrasyonu ve ortak kabul sonuclari ayri degerlendirilir.
 
 ## 9. Nihai teknik durum - 16 Aralik 2026
 
-- 001-016 SQL semasi yerel PostgreSQL ortaminda hazirdir.
+- 001-017 SQL semasi yerel PostgreSQL ortaminda hazirdir.
 - 17 tablo ve 20 yabanci anahtar bulunur.
 - 43141 goruntu, 436 kopya ve 86282 vektor korunmustur.
-- 105 SQL, 46 Python ve 7 gercek baglanti kontrolu basarilidir.
-- Toplam: 158/158.
+- Onceki kurulumda 105 SQL, 46 Python ve 7 gercek baglanti kontrolu basarilidir (158/158).
+- 17 Aralik 2026 tarihli guncel birlesik kurulumda 109/109 SQL testi basarilidir.
 - 102 holdout deney sonucu IndeksTesti tablosuna aktarilmistir.
 - CLIP tam kopya taramasinda 34 aday cift bulunmustur.
 - Tarama suresi 29.666 saniyedir.
@@ -237,3 +237,26 @@ Kopya taramasi kaniti: kopya_tarama_sonuclari.md
 
 Ortak kabul testleri, PR birlestirmeleri ve ekip
 entegrasyonu ayri olarak tamamlanacaktir.
+
+
+## Son entegrasyon - 17 Aralik 2026
+
+- FR-49 dogrulama betigi ortak kopyalar.csv listesine uyarlanmistir.
+- 43141 goruntu, 436 kopya ve 42705 kopya olmayan goruntu dogrulanmistir.
+- 10 kaynak metadata hatasi ve 1008 uyari raporlanmistir.
+- Dokuz kopya ciftinde lezyon kimligi farki, bunlardan birinde anatomik bolge farki bulunur.
+- Kaynak metadata degistirilmemis, kopyalar arama ve degerlendirme disinda tutulmustur.
+- Ayni lezyona ait hasta, teshis ve anatomik bolge celiskisi bulunmamistir.
+- FR-67 icin 017_davetli_hasta_denetimi.sql eklenmistir.
+- Yeni davetli hasta hesabi icin ayri kullanici_olusturma denetim kaydi yazilir.
+- Mevcut hastayla tekrar paylasimda hesap denetimi tekrarlanmaz.
+- Denetim hatasinda hesap, paylasim ve e-posta kuyrugu geri alinir.
+- 008 testleri KVKK kosuluna uyarlanmistir.
+- 015 testi veritabani/testler/ klasorune tasinmistir.
+- PR #26 ile 012 testi kimlik rolune uyarlanmistir.
+- Birlesik kurulum testi artik yerel SQL dosyalarini kullanir.
+- 109/109 SQL davranis testi basarilidir.
+- 017 kalici veritabanina uygulanmis, goruntu ve vektor sayilari korunmustur.
+
+Bu sonuclar PostgreSQL altyapisini kapsar.
+Ekipce yapilacak arayuz, e-posta ve Qdrant kabul testleri ayri degerlendirilir.

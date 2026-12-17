@@ -45,8 +45,20 @@ def grafik(ad, tablo):                                 # FR-48: grafik
         return px.bar(tablo, x="yaş grubu", y="kötü huylu oranı (%)", text="kötü huylu oranı (%)")
     if ad == "hasta_basina_goruntu":
         return px.bar(tablo, x="hasta başına görüntü", y="hasta sayısı")
-    return px.line(tablo, x="gün", y=["ortalama (ms)", "p95 (ms)"], markers=True,
-                   labels={"value": "yanıt süresi (ms)", "variable": ""})
+    # FR-45: gunler kategori olarak (saat ekseni olmadan) gosterilir
+    gunluk = tablo.assign(gün=[f"{g:%d.%m.%Y}" for g in tablo["gün"]])
+    sekil = px.line(gunluk, x="gün", y=["ortalama (ms)", "p95 (ms)"], markers=True,
+                    labels={"value": "yanıt süresi (ms)", "variable": ""},
+                    color_discrete_sequence=["#5DCAA5", "#EF9F27"])
+    sekil.update_xaxes(type="category")
+    return sekil
+
+
+def sorgu_sayisi_grafigi(tablo):                      # FR-45: gunluk sorgu sayisi
+    gunluk = tablo.assign(gün=[f"{g:%d.%m.%Y}" for g in tablo["gün"]])
+    sekil = px.bar(gunluk, x="gün", y="sorgu sayısı", text="sorgu sayısı", height=260)
+    sekil.update_xaxes(type="category")
+    return sekil
 
 
 def disa_aktar(tablo, ad):                            # FR-36
@@ -104,7 +116,7 @@ sol, sag = st.columns([3, 2])
 with sol:
     st.plotly_chart(grafik(ad, tablo), width="stretch")
     if ad == "gunluk_sorgu":
-        st.bar_chart(tablo, x="gün", y="sorgu sayısı", height=220)
+        st.plotly_chart(sorgu_sayisi_grafigi(tablo), width="stretch")
 with sag:
     st.dataframe(tablo, hide_index=True, width="stretch")   # FR-48: tablo
     disa_aktar(tablo, ad)

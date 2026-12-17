@@ -5,6 +5,8 @@ kopyaları (goruntu_isleme/ek_kopyalar.csv) birleştirir ve yükleme kodlarını
 (PostgreSQL, Qdrant) okuyacağı tek dosyayı üretir: goruntu_isleme/kopyalar.csv
 
 Kural: her çiftte image_name_1 asıl, image_name_2 kopya sayılır.
+Asıl sayılan bir görüntü başka bir çiftte kopya olarak geçiyorsa (kopya zinciri)
+hata verilir ve kopyalar.csv yazılmaz.
 
 Kullanım (proje kök klasöründen):
     python goruntu_isleme/kopya_listesi.py
@@ -43,11 +45,14 @@ def main():
     # Bir görüntü birden fazla çiftte kopya olarak geçerse ilki tutulur
     kopyalar = kopyalar.drop_duplicates(subset="goruntu_id", keep="first")
 
-    # Zincir kontrolü: asıl sayılan görüntü başka bir çiftte kopya olmamalı
+    # Zincir kontrolü: asıl sayılan görüntü başka bir çiftte kopya olmamalı.
+    # Olursa asıl görüntü de aramadan çıkar; liste yazılmadan durulur.
     zincir = kopyalar[kopyalar["asil_id"].isin(kopyalar["goruntu_id"])]
     if len(zincir):
-        print("UYARI: asıl sayılan ama kendisi de kopya olan görüntüler:")
-        print(zincir.to_string(index=False))
+        raise ValueError(
+            f"Kopya zinciri: asıl sayılan {len(zincir)} görüntü başka bir çiftte kopya olarak geçiyor. "
+            f"{CIKTI.name} yazılmadı; çiftlerin asıl/kopya sırasını düzeltin:\n"
+            + zincir.to_string(index=False))
 
     kopyalar.sort_values("goruntu_id").to_csv(CIKTI, index=False)
 

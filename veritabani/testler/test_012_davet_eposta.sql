@@ -3,10 +3,28 @@
 -- Tek işlem içinde çalışır ve ROLLBACK ile biter; veri bırakmaz.
 -- Başarısız test RAISE EXCEPTION ile durur; geçen test NOTICE yazar.
 --
+-- davet_kabul'ü çağıran rol kuruluma göre seçilir (test.davet_rolu ayarı):
+--   015 kuruluysa (uygulama_kimlik_giris rolü varsa): uygulama_kimlik_giris.
+--     015, davet_kabul yetkisini uygulama rolünden alıp bu role verir.
+--     TEST 13 yetkinin gerçekten taşındığını da sınar.
+--   015 kurulu değilse (yalnız 001–009 + 012): 012'nin yetki verdiği uygulama rolü.
+--
 -- Çalıştırma:
 --   docker exec -i vtys-test psql -U postgres -d vtys -v ON_ERROR_STOP=1 < veritabani/testler/test_012_davet_eposta.sql
 
 BEGIN;
+
+-- ---------------------------------------------------------------------
+-- davet_kabul'ü çağıracak rolün seçimi (işlem sonuna kadar geçerli)
+-- ---------------------------------------------------------------------
+SELECT set_config(
+    'test.davet_rolu',
+    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'uygulama_kimlik_giris')
+         THEN 'uygulama_kimlik_giris'
+         ELSE 'uygulama'
+    END,
+    true
+) AS davet_kabul_rolu;
 
 -- ---------------------------------------------------------------------
 -- Hazırlık (postgres olarak)
@@ -180,7 +198,7 @@ $$;
 DO $$
 BEGIN
     BEGIN
-        SET LOCAL ROLE uygulama;
+        EXECUTE format('SET LOCAL ROLE %I', current_setting('test.davet_rolu'));
         PERFORM public.davet_kabul('TestAnahtari_0123456789abcdefXYZ', '$2b$12$' || repeat('b', 53), FALSE);
         RAISE EXCEPTION 'TEST 6 BASARISIZ: KVKK onayi FALSE iken kabul edildi'
             USING ERRCODE = 'P0001';
@@ -189,7 +207,7 @@ BEGIN
     END;
 
     BEGIN
-        SET LOCAL ROLE uygulama;
+        EXECUTE format('SET LOCAL ROLE %I', current_setting('test.davet_rolu'));
         PERFORM public.davet_kabul('TestAnahtari_0123456789abcdefXYZ', '$2b$12$' || repeat('b', 53), NULL);
         RAISE EXCEPTION 'TEST 6 BASARISIZ: KVKK onayi NULL iken kabul edildi'
             USING ERRCODE = 'P0001';
@@ -198,7 +216,7 @@ BEGIN
     END;
 
     BEGIN
-        SET LOCAL ROLE uygulama;
+        EXECUTE format('SET LOCAL ROLE %I', current_setting('test.davet_rolu'));
         PERFORM public.davet_kabul('TestAnahtari_0123456789abcdefXYZ', 'duz_sifre', TRUE);
         RAISE EXCEPTION 'TEST 6 BASARISIZ: bcrypt olmayan ozet kabul edildi'
             USING ERRCODE = 'P0001';
@@ -227,7 +245,7 @@ DO $$
 DECLARE
     v_sonuc INTEGER;
 BEGIN
-    SET LOCAL ROLE uygulama;
+    EXECUTE format('SET LOCAL ROLE %I', current_setting('test.davet_rolu'));
     v_sonuc := public.davet_kabul('YanlisAnahtar_0123456789abcdefXYZ', '$2b$12$' || repeat('b', 53), TRUE);
     RESET ROLE;
 
@@ -249,7 +267,7 @@ DECLARE
     v_sahte INTEGER;
     v_sonuc INTEGER;
 BEGIN
-    SET LOCAL ROLE uygulama;
+    EXECUTE format('SET LOCAL ROLE %I', current_setting('test.davet_rolu'));
 
     -- Saldırgan, bildiği bir anahtarın özetini taşıyan sahte bir satır hazırlar
     CREATE TEMP TABLE kullanici (
@@ -323,7 +341,7 @@ DO $$
 DECLARE
     v_sonuc INTEGER;
 BEGIN
-    SET LOCAL ROLE uygulama;
+    EXECUTE format('SET LOCAL ROLE %I', current_setting('test.davet_rolu'));
     v_sonuc := public.davet_kabul('TestAnahtari_0123456789abcdefXYZ', '$2b$12$' || repeat('c', 53), TRUE);
     RESET ROLE;
 
@@ -355,7 +373,7 @@ DO $$
 DECLARE
     v_sonuc INTEGER;
 BEGIN
-    SET LOCAL ROLE uygulama;
+    EXECUTE format('SET LOCAL ROLE %I', current_setting('test.davet_rolu'));
     v_sonuc := public.davet_kabul('SuresiDolanAnahtar_0123456789', '$2b$12$' || repeat('d', 53), TRUE);
     RESET ROLE;
 
@@ -434,9 +452,60 @@ BEGIN
 END
 $$;
 
+-- ---------------------------------------------------------------------
+-- TEST 13 (yalnızca 015 kuruluysa): davet_kabul yetkisi kimlik rolüne
+--          taşınmış; uygulama rolleri artık çağıramıyor; kimlik rolü
+--          gönderici fonksiyonlarını çağıramıyor.
+-- ---------------------------------------------------------------------
 DO $$
 BEGIN
-    RAISE NOTICE 'TUM TESTLER GECTI (12/12)';
+    IF current_setting('test.davet_rolu') <> 'uygulama_kimlik_giris' THEN
+        RAISE NOTICE 'TEST 13 atlandi: 015 kurulu degil (uygulama_kimlik_giris rolu yok)';
+        RETURN;
+    END IF;
+
+    IF NOT has_function_privilege('uygulama_kimlik_giris',
+                                  'public.davet_kabul(text,text,boolean)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'TEST 13 BASARISIZ: uygulama_kimlik_giris davet_kabul cagiramiyor '
+                        '(015, 012 kurulmadan once mi calistirildi?)';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'uygulama_giris')
+       AND has_function_privilege('uygulama_giris',
+                                  'public.davet_kabul(text,text,boolean)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'TEST 13 BASARISIZ: uygulama_giris hala davet_kabul cagirabiliyor';
+    END IF;
+
+    BEGIN
+        SET LOCAL ROLE uygulama;
+        PERFORM public.davet_kabul('YanlisAnahtar_0123456789abcdefXYZ', '$2b$12$' || repeat('e', 53), TRUE);
+        RAISE EXCEPTION 'TEST 13 BASARISIZ: uygulama rolu davet_kabul cagirabildi (REVOKE islemedi)'
+            USING ERRCODE = 'P0001';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+
+    BEGIN
+        SET LOCAL ROLE uygulama_kimlik_giris;
+        PERFORM public.eposta_bekleyenleri_al(1);
+        RAISE EXCEPTION 'TEST 13 BASARISIZ: kimlik rolu gonderici fonksiyonunu cagirabildi'
+            USING ERRCODE = 'P0001';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    RESET ROLE;
+
+    RAISE NOTICE 'TEST 13 gecti: davet_kabul yalnizca kimlik rolunde; uygulama rolleri cagiramiyor';
+END
+$$;
+
+DO $$
+BEGIN
+    IF current_setting('test.davet_rolu') = 'uygulama_kimlik_giris' THEN
+        RAISE NOTICE 'TUM TESTLER GECTI (13/13, davet_kabul rolu: uygulama_kimlik_giris)';
+    ELSE
+        RAISE NOTICE 'TUM TESTLER GECTI (12/12, 015 kurulu degil, davet_kabul rolu: uygulama)';
+    END IF;
 END
 $$;
 

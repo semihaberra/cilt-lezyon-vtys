@@ -296,7 +296,10 @@ def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, 
     Qdrant'taki sorgu_vektorleri koleksiyonuna ayni sorgu_id ile yazilir (rehber 15).
     Tutarlilik (rrf_kayit ile ayni yontem): Qdrant yazimi PostgreSQL islemi commit edilmeden
     yapilir; basarisiz olursa Qdrant'taki kayit silinmeye calisilir ve PostgreSQL kaydi geri
-    alinir. Boylece vektoru olmayan bir Qdrant sorgusu gecmise dusmez."""
+    alinir. Boylece vektoru olmayan bir Qdrant sorgusu gecmise dusmez.
+    Qdrant yazimi basarili olup PostgreSQL commit'i basarisiz olursa Qdrant'taki kayit da silinir
+    (Sevval #34), boylece Qdrant'ta sahipsiz sorgu vektoru kalmaz."""
+    qdrant_yazilan = None           # Qdrant'a yazilan sorgu_id (commit basarisiz olursa silinir)
     try:
         with uygulama_baglantisi(hekim_id, "hekim") as baglanti:
             sorgu_id = _kayit.sorgu_kaydet(
@@ -311,14 +314,21 @@ def sorgu_kaydet(_baglanti, hekim_id, model, filtre, sonuclar, yanit_suresi_ms, 
                 try:
                     depo.kaydet(sorgu_id, {model: [float(x) for x in sorgu_vektoru]},
                                 kullanici_id=hekim_id, k=k)
+                    qdrant_yazilan = sorgu_id
                 except Exception:
                     try:
                         depo.sil(sorgu_id)
                     except Exception:
                         gunluk.error("qdrant sorgu kaydi temizlenemedi (sorgu_id=%s)", sorgu_id)
                     raise           # PostgreSQL islemi geri alinir
-            return sorgu_id         # with blogu biterken PostgreSQL commit edilir
+            # with blogu biterken PostgreSQL commit edilir
+        return sorgu_id
     except psycopg.Error as e:
+        if qdrant_yazilan is not None:     # commit basarisiz: Qdrant'taki kayit da kaldirilir
+            try:
+                _qdrant_sorgu_deposu().sil(qdrant_yazilan)
+            except Exception:
+                gunluk.error("qdrant sorgu kaydi temizlenemedi (sorgu_id=%s)", qdrant_yazilan)
         _kaydet("sorgu_kaydet", e, hekim_id)
         raise VtHatasi(kullanici_mesaji(e)) from None
     except PermissionError:
@@ -423,15 +433,29 @@ def _qdrant_sorgu_deposu():
 def qdrant_hazir_mi():
     """FR-69: Qdrant secilmeden once baglanti ve koleksiyon kontrolu (Nehir #17).
     Donus: (hazir mi, aranabilir vaka sayisi ya da kullaniciya gosterilecek mesaj)."""
+    from veritabani.qdrant.hata import DepoHatasi
     try:
         sayi = vaka_deposu(None, "qdrant").say()
     except VtHatasi as e:
         return False, str(e)
+    except DepoHatasi as e:         # yetki / baglanti / koleksiyon ayrimi Sevval'in mesajinda (Sevval #34)
+        return False, e.mesaj
     except Exception as e:
         gunluk.warning("qdrant kontrolu basarisiz (%s)", type(e).__name__)
         return False, "Qdrant'a bağlanılamadı ya da 'vakalar' koleksiyonu yok."
     if not sayi:
         return False, "Qdrant'taki 'vakalar' koleksiyonu boş."
+    # Aramalarin kaydi sorgu_vektorleri koleksiyonuna yazma anahtariyla yapilir (Sevval #34):
+    # anahtar eksik/yanlissa gecis yapilmaz, yoksa her aramada "Arama kaydedilemedi" cikar.
+    try:
+        _qdrant_sorgu_deposu.clear()        # onbellekte eski (hatali) baglanti kalmasin
+        _qdrant_sorgu_deposu()
+    except DepoHatasi as e:
+        return False, e.mesaj
+    except Exception as e:
+        gunluk.warning("qdrant sorgu deposu acilamadi (%s)", type(e).__name__)
+        return False, ("Qdrant'a sorgu kaydı yazılamıyor (yazma anahtarı eksik ya da yanlış "
+                       "olabilir). Aramalar kaydedilemeyeceği için Qdrant seçilemez.")
     return True, sayi
 
 
@@ -563,7 +587,7 @@ def veri_seti_ozeti(yonetici_id):
                        t.ad AS teshis, t.teshis_id AS teshis_kod, g.kopya_mi
                 FROM goruntu g
                 JOIN lezyon l ON l.lezyon_id = g.lezyon_id
-                JOIN teshis t ON t.teshis_id = l.teshis_id""").fetchall()
+                LEFT JOIN teshis t ON t.teshis_id = l.teshis_id""").fetchall()   # tanisiz lezyon dusmesin
     except psycopg.Error as e:
         _kaydet("veri_seti_ozeti", e, yonetici_id)
         raise VtHatasi(kullanici_mesaji(e)) from None

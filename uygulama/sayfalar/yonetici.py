@@ -241,6 +241,9 @@ with vt_sekme:
         st.info("pgvector ve Qdrant kıyaslama sonuçları bulunamadı (kiyaslama/sonuclar/).")
     if nihai:
         st.subheader("Nihai kıyaslama (gerçek veri, holdout sorguları)")
+        st.caption("Ölçümler tek makinede yapıldı; yük Python'dan üretildi, Qdrant'a REST "
+                   "üzerinden bağlanıldı. Değerler bu ortam için alt sınırdır, genel bir performans "
+                   "iddiası değildir.")
         for dosya in nihai:
             st.markdown(f"**{dosya.stem.removeprefix('ozet_').replace('_', ' ')}**")
             csv_goster(dosya)

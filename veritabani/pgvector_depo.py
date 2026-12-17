@@ -559,7 +559,7 @@ class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
         tablo[kimlik] = tuple(yeni)
 
     @staticmethod
-    def _tablo_yukle(cursor, tablo, sutunlar, kayitlar):
+    def _tablo_yukle(cursor, tablo, sutunlar, kayitlar, yalnizca_yeni=False):
 
         if not kayitlar:
             return
@@ -567,6 +567,11 @@ class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
         gecici = f"_yukle_{tablo}"
         alanlar = ", ".join(sutunlar)
         pk = sutunlar[0]
+
+        # yalnizca_yeni (FR-64 ice aktarma): ON CONFLICT yok; var olan kimlik
+        # benzersizlik hatasi (23505) verir ve islem tumuyle geri alinir.
+        # Denetim ile yazma arasinda ayni kimlik eklenmisse ustune yazilmaz.
+        cakisma = "" if yalnizca_yeni else f"ON CONFLICT ({pk}) DO NOTHING"
 
         cursor.execute(f"""
             CREATE TEMP TABLE {gecici}
@@ -590,7 +595,7 @@ class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
             SELECT {alanlar}
             FROM {gecici}
             WHERE TRUE
-            ON CONFLICT ({pk}) DO NOTHING
+            {cakisma}
         """)
 
         eski_alanlar = ", ".join(
@@ -622,7 +627,9 @@ class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
 
     def toplu_yukle(
         self,
-        kayitlar: Iterable[Any]
+        kayitlar: Iterable[Any],
+        *,
+        yalnizca_yeni: bool = False
     ) -> int:
 
         hastalar = {}
@@ -939,7 +946,8 @@ class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
                         "kopya_mi",
                         "kopya_asil_id"
                     ],
-                    goruntuler
+                    goruntuler,
+                    yalnizca_yeni=yalnizca_yeni
                 )
 
                 if goruntuler:
@@ -963,7 +971,13 @@ class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
                             "Gecersiz asil goruntu kaydi."
                         )
 
-                cursor.execute("""
+                vektor_cakisma = (
+                    "" if yalnizca_yeni else
+                    "ON CONFLICT (goruntu_id, model_id) DO UPDATE SET "
+                    "vektor = EXCLUDED.vektor, olusturma = CURRENT_TIMESTAMP"
+                )
+
+                cursor.execute(f"""
                     INSERT INTO goruntu_vektoru (
                         goruntu_id,
                         model_id,
@@ -975,10 +989,7 @@ class PgvectorDeposu(PgvectorIslemleri, VakaDeposu):
                         vektor
                     FROM _yukle_vektor
                     WHERE TRUE
-                    ON CONFLICT (goruntu_id, model_id)
-                    DO UPDATE SET
-                        vektor = EXCLUDED.vektor,
-                        olusturma = CURRENT_TIMESTAMP
+                    {vektor_cakisma}
                 """)
 
         return len(goruntuler)

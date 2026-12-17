@@ -14,14 +14,23 @@ Dosya biçimi (alanlar üst veri dosyasıyla aynı):
     dosya_yolu veri/ klasörüne göre yazılır (ör. isic512/train/ISIC_0000000.jpg).
 
 Akış:
+    0. --uygula ile yedek alınacaksa önce POSTGRES_DSN'in ve yedek konteynerinin
+       AYNI veritabanını gösterdiği denetlenir (kurulum kimliği + veritabanı adı).
     1. Dosya okunur; XML dış varlık saldırılarına karşı defusedxml ile, DTD yasak.
     2. Her kayıt denetlenir; hatalar kayıt numarası ve nedeniyle raporlanır.
        Kurallar şema kısıtlarıyla ve veritabanındaki mevcut kayıtlarla aynıdır.
-    3. Görüntüler açılır, iki modelle vektörleri üretilir (FR-02).
-    4. Tek hatalı kayıt bile varsa hiçbir şey yazılmaz (--gecerlileri-yukle ile
+       Aynı lezyon kimliği iki veri setinde olamaz (dosyada ya da veritabanında).
+    3. Görüntüler açılır. Ayıklanan kayıt olursa lezyon/hasta tutarlılığı kalan
+       kayıtlarla yeniden denetlenir; yeni kayıt ayıklanmayana kadar tekrarlanır.
+    4. İki modelle vektörler üretilir (FR-02).
+    5. Tek hatalı kayıt bile varsa hiçbir şey yazılmaz (--gecerlileri-yukle ile
        yalnızca geçerliler yüklenir).
-    5. --uygula: önce yedek alınır (NFR-15), vektörler veri/ice_aktarma/ altına
-       kaydedilir, kayıtlar tek işlemle PostgreSQL'e yazılır (NFR-14).
+    6. --uygula: önce yedek alınır (NFR-15), vektörler veri/ice_aktarma/ altına
+       kaydedilir, kayıtlar tek işlemle PostgreSQL'e yazılır (NFR-14). Görüntü ve
+       vektör satırları ON CONFLICT olmadan eklenir: denetimden sonra aynı kimlik
+       eklenmişse işlem geri alınır, var olan vektörlerin üzerine yazılmaz.
+       Yazma başarısız olursa vektör klasörü silinir (Qdrant'a yalnızca
+       PostgreSQL'e yazılmış kayıtlar gitsin; DBR-115).
 Qdrant'a ekleme, kaydedilen vektör dosyasından Sürüm B yükleyicisiyle yapılır.
 
 Gerekenler (.env): POSTGRES_DSN (denetim modunda da okuma için gerekir).
@@ -36,7 +45,7 @@ import os
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -47,6 +56,7 @@ from defusedxml.ElementTree import ParseError
 from defusedxml.ElementTree import parse as guvenli_xml_oku
 from dotenv import load_dotenv
 from PIL import Image
+from psycopg import errors
 from psycopg.rows import dict_row
 
 from veritabani.depo import Filtre
@@ -75,6 +85,13 @@ LEZYON_ALANLARI = ("kotu_huylu", "hasta_id", "teshis_kod", "bolge_kod")
 # kaynak_hasta tablosundaki sırayla (cinsiyet, kaynak_veri_seti)
 HASTA_ALANLARI = ("cinsiyet_kod", "veri_seti")
 
+# Kurulum kimliği her initdb'de benzersizdir: iki konteyner aynı adı
+# taşıyabilir, aynı kimliği taşıyamaz.
+KIMLIK_SORGUSU = (
+    "SELECT system_identifier::text AS kume, current_database() AS vt "
+    "FROM pg_control_system()"
+)
+
 
 class IceAktarmaHatasi(Exception):
     """Dosya veya ortam düzeyinde, işlemi tümüyle durduran hata."""
@@ -96,6 +113,8 @@ class VeritabaniDurumu:
     mevcut_yollar: set       # dosyadaki yollardan veritabanında olanlar
     lezyonlar: dict          # lezyon_id -> (kotu_huylu, hasta_id, teshis_id, bolge_id)
     hastalar: dict           # hasta_id -> (cinsiyet, kaynak_veri_seti)
+    # lezyon_id -> {veri_seti, ...}: lezyonun veritabanındaki görüntülerinin veri setleri
+    lezyon_veri_setleri: dict = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -284,9 +303,17 @@ def durum_oku(dsn: str, ham_kayitlar: list) -> VeritabaniDurumu:
                 "FROM kaynak_hasta WHERE hasta_id = ANY(%s)",
                 (topla("hasta_id"),))
         }
+        # lezyon tablosunda veri seti yok; lezyonun mevcut görüntülerine bakılır
+        lezyon_veri_setleri: dict = {}
+        for r in con.execute(
+            "SELECT lezyon_id, veri_seti FROM goruntu "
+            "WHERE lezyon_id = ANY(%s) GROUP BY lezyon_id, veri_seti",
+            (topla("lezyon_id"),)
+        ):
+            lezyon_veri_setleri.setdefault(r["lezyon_id"], set()).add(r["veri_seti"])
 
     return VeritabaniDurumu(teshisler, bolgeler, modeller, mevcut_goruntuler,
-                            mevcut_yollar, lezyonlar, hastalar)
+                            mevcut_yollar, lezyonlar, hastalar, lezyon_veri_setleri)
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +388,7 @@ def kayitlari_denetle(ham_kayitlar: list, durum: VeritabaniDurumu,
                 if not _tam_yol(veri_klasoru, yol).is_file():
                     sorun.append(f"görüntü dosyası bulunamadı: veri/{yol}")
                 if yol in durum.mevcut_yollar:
-                                        sorun.append("bu dosya yolu veritabanında zaten kayıtlı")
+                    sorun.append("bu dosya yolu veritabanında zaten kayıtlı")
                 if yol in ilk_yol:
                     sorun.append(f"aynı dosya_yolu {ilk_yol[yol]}. kayıtta da var")
                 else:
@@ -372,7 +399,7 @@ def kayitlari_denetle(ham_kayitlar: list, durum: VeritabaniDurumu,
         else:
             adaylar.append((no, k))
 
-    return _tutarlilik_denetle(adaylar, durum, hatalar), hatalar
+    return tutarliligi_kararlilastir(adaylar, durum, hatalar), hatalar
 
 
 def _birlestir(eski: tuple | None, yeni: tuple) -> tuple[bool, tuple]:
@@ -395,16 +422,39 @@ def _farklar(alanlar, eski, yeni, bos_dahil=False) -> str:
     )
 
 
+def tutarliligi_kararlilastir(adaylar: list, durum: VeritabaniDurumu, hatalar: list) -> list:
+    """Tutarlılık denetimini, artık kayıt ayıklanmayana kadar tekrarlar.
+
+    Ayıklanan bir kayıt, aynı lezyonun ya da hastanın birleşen değerine katkı
+    vermiş olabilir (ör. hasta_id'si dolu kayıt ayıklandı, kalanınki boş).
+    Kalan kayıtlar o değer olmadan yeniden denetlenmelidir; böylece yazılan
+    küme, tek başına doğrulamadan temiz geçen küme olur (--gecerlileri-yukle).
+    Her turda en az bir kayıt ayıklandığı için döngü sonludur."""
+    while True:
+        kalan = _tutarlilik_denetle(adaylar, durum, hatalar)
+        if len(kalan) == len(adaylar):
+            return kalan
+        adaylar = kalan
+
+
 def _tutarlilik_denetle(adaylar: list, durum: VeritabaniDurumu, hatalar: list) -> list:
     """Aynı lezyon/hastaya ait kayıtlar birbiriyle ve veritabanıyla çelişmemeli (DBR-45).
     toplu_yukle'deki kuralla aynı: dosyadaki kayıtlar birleşirken boş değer doldurulur;
-    birleşen değer, veritabanında o kayıt varsa onunla birebir aynı olmalıdır."""
-    lezyon_d, hasta_d = {}, {}
+    birleşen değer, veritabanında o kayıt varsa onunla birebir aynı olmalıdır.
+    Aynı lezyon kimliği iki veri setinde olamaz (FR-49 doğrulamasıyla aynı kural)."""
+    lezyon_d, hasta_d, lezyon_seti = {}, {}, {}
     lezyon_kayitlari, hasta_kayitlari = {}, {}
     sorunlu: dict[int, list[str]] = {}
 
     for no, k in adaylar:
-        lid, hid = k["lezyon_id"], k["hasta_id"]
+        lid, hid, vs = k["lezyon_id"], k["hasta_id"], k["veri_seti"]
+
+        if lid in lezyon_seti and lezyon_seti[lid] != vs:
+            sorunlu.setdefault(no, []).append(
+                f"lezyon {lid} dosyada iki veri setinde var ({lezyon_seti[lid]} / {vs}); "
+                f"aynı lezyon kimliği iki veri setinde olamaz")
+            continue
+
         lezyon = tuple(k[a] for a in LEZYON_ALANLARI)
         tamam, yeni_l = _birlestir(lezyon_d.get(lid), lezyon)
         if not tamam:
@@ -423,6 +473,7 @@ def _tutarlilik_denetle(adaylar: list, durum: VeritabaniDurumu, hatalar: list) -
             hasta_d[hid] = yeni_h
             hasta_kayitlari.setdefault(hid, []).append(no)
         lezyon_d[lid] = yeni_l
+        lezyon_seti[lid] = vs
         lezyon_kayitlari.setdefault(lid, []).append(no)
 
     for lid, deger in lezyon_d.items():
@@ -430,6 +481,14 @@ def _tutarlilik_denetle(adaylar: list, durum: VeritabaniDurumu, hatalar: list) -
         if db is not None and db != deger:
             mesaj = (f"lezyon {lid} veritabanındakiyle çelişiyor "
                      f"({_farklar(LEZYON_ALANLARI, db, deger, bos_dahil=True)}; veritabanı / dosya)")
+            for no in lezyon_kayitlari[lid]:
+                sorunlu.setdefault(no, []).append(mesaj)
+
+        db_setleri = durum.lezyon_veri_setleri.get(lid)
+        if db_setleri and db_setleri != {lezyon_seti[lid]}:
+            mesaj = (f"lezyon {lid} veritabanında {', '.join(sorted(db_setleri))} veri setinde "
+                     f"kayıtlı, dosyada {lezyon_seti[lid]}; aynı lezyon kimliği iki veri "
+                     f"setinde olamaz")
             for no in lezyon_kayitlari[lid]:
                 sorunlu.setdefault(no, []).append(mesaj)
 
@@ -527,8 +586,56 @@ def olasi_kopya_uyarilari(kayitlar: list, clip: np.ndarray, dsn: str) -> list[st
 
 
 # ---------------------------------------------------------------------------
-# 6. Yazma
+# 6. Hedef denetimi, yedek ve yazma
 # ---------------------------------------------------------------------------
+
+def _dsn_kimligi(dsn: str) -> tuple[str, str]:
+    """POSTGRES_DSN'in gösterdiği (kurulum kimliği, veritabanı adı)."""
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as con:
+            r = con.execute(KIMLIK_SORGUSU).fetchone()
+    except psycopg.Error as h:
+        raise IceAktarmaHatasi(
+            f"POSTGRES_DSN ile veritabanı kimliği okunamadı (SQLSTATE {h.sqlstate}); "
+            "yazılmadı.") from None
+    return r["kume"], r["vt"]
+
+
+def _konteyner_kimligi(konteyner: str, veritabani: str) -> tuple[str, str]:
+    """Yedeği alınacak konteynerdeki (kurulum kimliği, veritabanı adı)."""
+    docker = shutil.which("docker")
+    if not docker:
+        raise IceAktarmaHatasi("docker bulunamadı; yedek hedefi denetlenemedi, yazılmadı.")
+    sonuc = subprocess.run(
+        [docker, "exec", konteyner, "psql", "-U", "postgres", "-d", veritabani,
+         "-v", "ON_ERROR_STOP=1", "-At", "-F", "|", "-c",
+         "SELECT system_identifier::text, current_database() FROM pg_control_system()"],
+        capture_output=True, text=True,
+    )
+    if sonuc.returncode != 0:
+        raise IceAktarmaHatasi(
+            f"Yedek konteynerindeki veritabanına ulaşılamadı ({konteyner} / {veritabani}); "
+            "yazılmadı.")
+    parcalar = sonuc.stdout.strip().split("|")
+    if len(parcalar) != 2:
+        raise IceAktarmaHatasi("Yedek konteynerinden beklenmeyen yanıt geldi; yazılmadı.")
+    return parcalar[0], parcalar[1]
+
+
+def hedef_denetle(dsn: str, konteyner: str, veritabani: str) -> None:
+    """Yedeği alınacak veritabanı ile yazılacak veritabanı aynı olmalı (NFR-15).
+    Kurulum kimliği her PostgreSQL kurulumunda benzersizdir; port ya da
+    konteyner adına güvenilmez."""
+    dsn_k = _dsn_kimligi(dsn)
+    kon_k = _konteyner_kimligi(konteyner, veritabani)
+    if dsn_k != kon_k:
+        raise IceAktarmaHatasi(
+            "POSTGRES_DSN ile yedek hedefi aynı veritabanı değil "
+            f"(POSTGRES_DSN: kurulum {dsn_k[0]}, veritabanı {dsn_k[1]} / "
+            f"{konteyner}: kurulum {kon_k[0]}, veritabanı {kon_k[1]}). "
+            "Ne yedek alındı ne yazıldı (NFR-15).")
+    print(f"Hedef doğrulandı: POSTGRES_DSN ile {konteyner}/{veritabani} aynı veritabanı.")
+
 
 def _bash_bul() -> str:
     """yedekle.sh'yi çalıştıracak bash'in tam yolu. Windows'ta yalnızca "bash" adı
@@ -598,7 +705,14 @@ def postgresqle_yaz(kayitlar: list, vektorler: dict, durum: VeritabaniDurumu, ds
             }
 
     try:
-        yuklenen = PgvectorDeposu(dsn).toplu_yukle(kayit_uret())
+        # yalnizca_yeni: görüntü ve vektör satırları ON CONFLICT olmadan eklenir;
+        # denetimden sonra aynı kimlik eklenmişse 23505 ile tümü geri alınır.
+        yuklenen = PgvectorDeposu(dsn).toplu_yukle(kayit_uret(), yalnizca_yeni=True)
+    except errors.UniqueViolation:
+        raise IceAktarmaHatasi(
+            "Denetimden sonra aynı görüntü kimliğiyle başka bir kayıt eklenmiş (SQLSTATE 23505); "
+            "var olan vektörlerin üzerine yazılmadı, işlem geri alındı, hiçbir kayıt "
+            "yazılmadı.") from None
     except psycopg.Error as h:
         raise IceAktarmaHatasi(
             f"PostgreSQL hatası (SQLSTATE {h.sqlstate}); işlem geri alındı, hiçbir kayıt yazılmadı.") from None
@@ -660,6 +774,10 @@ def main(argv: list[str] | None = None) -> int:
     if not dsn:
         raise IceAktarmaHatasi("POSTGRES_DSN tanımlı değil (.env).")
 
+    # Yanlış hedefle dakikalarca vektör üretilmesin: denetim en başta
+    if args.uygula and not args.yedeksiz:
+        hedef_denetle(dsn, args.yedek_konteyner, args.yedek_veritabani)
+
     ham = dosya_oku(args.dosya)
     if not ham:
         raise IceAktarmaHatasi("Dosyada kayıt yok.")
@@ -668,6 +786,8 @@ def main(argv: list[str] | None = None) -> int:
     durum = durum_oku(dsn, ham)
     gecerliler, hatalar = kayitlari_denetle(ham, durum, args.veri)
     gecerliler = goruntuleri_isle(gecerliler, args.veri, hatalar)
+    # Görüntüsü ayıklanan kayıt olduysa kalanların tutarlılığı yeniden denetlenir
+    gecerliler = tutarliligi_kararlilastir(gecerliler, durum, hatalar)
     hatalar.sort(key=lambda h: h.kayit_no)
 
     print(f"Geçerli: {len(gecerliler)}, hatalı: {len(hatalar)}")
@@ -697,7 +817,13 @@ def main(argv: list[str] | None = None) -> int:
     klasor = vektorleri_kaydet(gecerliler, vektorler, args.veri, args.dosya)
     print(f"Vektörler kaydedildi: {klasor}")
 
-    yuklenen = postgresqle_yaz(gecerliler, vektorler, durum, dsn)
+    try:
+        yuklenen = postgresqle_yaz(gecerliler, vektorler, durum, dsn)
+    except IceAktarmaHatasi:
+        # PostgreSQL'e girmeyen vektörler Qdrant'a yüklenmesin (DBR-115)
+        shutil.rmtree(klasor, ignore_errors=True)
+        print(f"Yazılamadığı için vektör klasörü silindi: {klasor}")
+        raise
     print(f"PostgreSQL'e yazıldı: {yuklenen} görüntü, {yuklenen * len(MODEL_ADLARI)} vektör.")
     print("Qdrant'a ekleme bu klasördeki vektör dosyalarından yapılmalı (Sürüm B yükleyicisi).")
     return 0

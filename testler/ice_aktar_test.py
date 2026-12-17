@@ -139,6 +139,58 @@ def test_hasta_cinsiyeti_veritabaniyla_celisirse_reddedilir(veri):
     assert "hasta IP_9000001" in hatalar[0].neden
 
 
+# --- Aynı lezyon iki veri setinde olamaz (FR-49 ile aynı kural) ----------------
+
+def test_ayni_lezyon_dosyada_iki_veri_setinde_olamaz(veri):
+    ikinci = kayit(goruntu_id="ISIC_9000002", dosya_yolu="yeni/b.jpg",
+                   veri_seti="ham10000", hasta_id=None)
+    gecerli, hatalar = denetle([kayit(), ikinci], veri)
+    assert [no for no, _ in gecerli] == [1]
+    assert hatalar[0].kayit_no == 2
+    assert "iki veri setinde" in hatalar[0].neden
+
+
+def test_lezyon_veritabaninda_baska_veri_setindeyse_reddedilir(veri):
+    _, hatalar = denetle([kayit()], veri,
+                         lezyon_veri_setleri={"IL_9000001": {"ham10000"}})
+    assert "iki veri setinde" in hatalar[0].neden
+
+
+# --- Ayıklamadan sonra tutarlılık yeniden denetlenir (--gecerlileri-yukle) -----
+
+def test_ayiklamadan_sonra_tutarlilik_yeniden_denetlenir(veri):
+    # Veritabanında lezyonun bölgesi dolu. İki kayıt birlikte tutarlı: birinin
+    # bölgesi dolu, ötekininki boş, birleşen değer veritabanıyla aynı.
+    d = durum(lezyonlar={"IL_9000001": (True, "IP_9000001", "melanoma", "torso")},
+              hastalar={"IP_9000001": ("female", "isic2020")})
+    ikinci = kayit(goruntu_id="ISIC_9000002", dosya_yolu="yeni/b.jpg", bolge_kod=None)
+    gecerli, hatalar = ia.kayitlari_denetle([kayit(), ikinci], d, veri)
+    assert hatalar == [] and len(gecerli) == 2
+
+    # Bölgesi dolu olan kaydın görüntüsü bozuk çıkıp ayıklandı: kalan kayıt
+    # tek başına veritabanıyla çelişir (bölge boş) ve yazılmamalıdır.
+    hatalar = []
+    kalan = ia.tutarliligi_kararlilastir([gecerli[1]], d, hatalar)
+    assert kalan == []
+    assert hatalar[0].kayit_no == 2
+    assert "bolge_kod" in hatalar[0].neden
+
+
+# --- Yedek hedefi = yazılan veritabanı ------------------------------------------
+
+def test_yedek_hedefi_farkli_veritabaniysa_durur(monkeypatch):
+    monkeypatch.setattr(ia, "_dsn_kimligi", lambda dsn: ("7400000000000000001", "vtys"))
+    monkeypatch.setattr(ia, "_konteyner_kimligi", lambda k, v: ("7400000000000000002", "vtys"))
+    with pytest.raises(ia.IceAktarmaHatasi, match="aynı veritabanı değil"):
+        ia.hedef_denetle("dsn", "vtys-test", "vtys")
+
+
+def test_yedek_hedefi_ayni_veritabaniysa_devam_eder(monkeypatch):
+    monkeypatch.setattr(ia, "_dsn_kimligi", lambda dsn: ("7400000000000000001", "vtys"))
+    monkeypatch.setattr(ia, "_konteyner_kimligi", lambda k, v: ("7400000000000000001", "vtys"))
+    ia.hedef_denetle("dsn", "vtys-test", "vtys")
+
+
 # --- Dosya okuma ----------------------------------------------------------------
 
 def test_json_liste_olmali(tmp_path):

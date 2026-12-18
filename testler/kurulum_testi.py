@@ -2,16 +2,20 @@
 Çalıştırma:  python kurulum_testi.py            (CLIP)
              python kurulum_testi.py --biomed   (BiomedCLIP de denenir)
 """
+import os
 import sys
 import numpy as np
+from dotenv import load_dotenv
 
 
 def test_postgres():
     import psycopg
     from pgvector.psycopg import register_vector
 
-    with psycopg.connect("host=localhost port=5433 dbname=cilt_lezyon user=vtys password=vtys_sifre",
-                         autocommit=True) as conn:
+    load_dotenv()
+    dsn = os.environ["POSTGRES_DSN"]
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         register_vector(conn)
         surum = conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'").fetchone()[0]

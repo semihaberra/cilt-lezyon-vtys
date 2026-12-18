@@ -1,0 +1,7 @@
+surum,indeks_turu,parametreler,niceleme,satir_sayisi,eszamanli_istemci,filtre_seciciligi,ortalama_ms,p95_ms,p99_ms,sorgu_sn,recall_10,olusturma_suresi_s,disk_boyutu_bayt,bellek_kullanimi_bayt
+B,hnsw,"{""m"": 16, ""ef_construct"": 64, ""ef_search"": 16}",yok,100000,1,,5.57,7.2,8.583,179.567,0.432,62.6,382504072,225873920
+B,hnsw,"{""m"": 16, ""ef_construct"": 64, ""ef_search"": 40}",yok,100000,1,,5.903,7.357,8.427,169.467,0.622,62.6,382504072,225873920
+B,hnsw,"{""m"": 16, ""ef_construct"": 64, ""ef_search"": 128}",yok,100000,1,,6.927,8.19,9.057,144.4,0.828,62.6,382504072,225873920
+B,hnsw,"{""m"": 16, ""ef_construct"": 64, ""ef_search"": 16}",int8,100000,1,,5.143,6.627,7.893,194.6,0.424,41.6,434065486,319766528
+B,hnsw,"{""m"": 16, ""ef_construct"": 64, ""ef_search"": 40}",int8,100000,1,,5.29,6.823,8.2,189.067,0.582,41.6,434065486,319766528
+B,hnsw,"{""m"": 16, ""ef_construct"": 64, ""ef_search"": 128}",int8,100000,1,,5.773,7.273,8.7,173.233,0.73,41.6,434065486,319766528

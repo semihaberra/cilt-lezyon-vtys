@@ -10,3 +10,7 @@ __pycache__/
 
 # Gizli bilgiler (şifreler, erişim anahtarları)
 .env
+yedekler/
+*.snapshot
+# Streamlit sırları (Google client secret, cookie secret)
+.streamlit/secrets.toml

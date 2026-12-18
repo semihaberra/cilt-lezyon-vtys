@@ -611,6 +611,27 @@ def main():
 
             print("REGRESYON BASARILI:", test_yolu.name)
 
+
+        if any(betik[0] == 19 for betik in betikler):
+
+            test_yolu = Path(
+                "veritabani/testler/test_019_goruntu_dosya_yolu.sql"
+            )
+
+            if not test_yolu.is_file():
+                raise RuntimeError("019 migration testi bulunamadi")
+
+            sonuc = calistir(
+                "docker", "exec", "-i", konteyner,
+                "psql", "-U", "postgres", "-d", "vtys",
+                "-v", "ON_ERROR_STOP=1", "-f", "-",
+                veri=test_yolu.read_bytes()
+            )
+
+            print(sonuc.stdout.decode("utf-8", errors="replace"))
+            print(sonuc.stderr.decode("utf-8", errors="replace"))
+            print("REGRESYON BASARILI:", test_yolu.name)
+
         print("\nTUM BIRLESIK SQL KURULUM TESTLERI BASARILI")
 
     finally:

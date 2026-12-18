@@ -395,3 +395,63 @@ Gecici test konteyneri temizlendi.
 Asil vaka veritabanina veri yazilmadi.
 Bu sonuc SQL testlerini kapsar; gercek SMTP ve arayuz
 kabul testleri bu calistirmanin kapsaminda degildir.
+
+## Birlesik kurulum testi - 019 dahil (17 Aralik 2026)
+
+Testler izole PostgreSQL konteynerlerinde gerceklestirildi.
+Ana vaka veritabanina yazma yapilmadi.
+
+### Sema ve veri kontrolleri
+
+| Kontrol | Sonuc |
+|---|---:|
+| Migration kurulumu | 19/19 |
+| Tablo | 17 |
+| Primary key | 17 |
+| Foreign key | 20 |
+| CHECK kisiti | 18 |
+| UNIQUE kisiti | 5 |
+| Gorunum | 12 |
+| Somutlastirilmis gorunum | 1 |
+| Mevcut goruntu sayisi | 43141 |
+| Benzersiz dosya yolu sayisi | 43141 |
+| NULL, bos veya tekrarlanan dosya yolu | 0 |
+
+### Regresyon testleri
+
+| Test grubu | Sonuc |
+|---|---:|
+| 007 Kullanici yonetimi | 36/36 |
+| 008 Paylasim denetimi | 19/19 |
+| 008 Paylasim okuma | 18/18 |
+| 009 E-posta tetikleyicisi | 6/6 |
+| 012 Davet ve e-posta | 13/13 |
+| 015 KVKK erisimi | 14/14 |
+| 017 Davetli hasta denetimi | 3/3 |
+| 018 E-posta gonderim kosullari | 7/7 |
+| 019 Dosya yolu benzersizligi | 5/5 |
+| Toplam SQL testi | 121/121 |
+| PgvectorDeposu | 13/13 |
+| Otomatik veri yukleme | 9/9 |
+| PR #27 ile ortak depo testi | 6/6 |
+
+### 019 dogrulamalari
+
+- Farkli dosya yollari kabul edildi.
+- Ayni dosya yoluyla farkli goruntu ekleme reddedildi.
+- Cakisan UPDATE islemi engellendi.
+- Varsayilan tekrar yukleme davranisi korundu.
+- Cakisma halinde toplu islem geri alindi.
+- Test kayitlari temizlendi.
+
+PR #27'nin 87a2c00 commit'indeki yalnizca_yeni parametresi
+ile yapilan ortak testte mevcut vektorlerin korundugu,
+dosya yolu cakismasinda tum islemin geri alindigi ve
+hata sonrasinda yeni kayit eklenebildigi dogrulandi.
+
+Toplam 149 regresyon senaryosu basarilidir.
+019'un 5 SQL testi, 121 SQL testinin icindedir.
+Python testleri izole veritabanina gecici olarak uyarlandi.
+Birlesik test, #31 betiginin 019 eklenmis gecici kopyasiyla yapildi.
+Bu sonuclar gercek veritabanina kalici migration uygulamasini,
+canli SMTP gonderimini veya Qdrant uctan uca aktarimini kapsamaz.

@@ -38,24 +38,33 @@ def metin(*args):
     ).strip()
 
 
-betikler = []
+def migration_betikleri(sql_klasoru):
 
-sql_klasoru = Path("veritabani/pgvector")
-
-for numara in range(1, 18):
-
-    eslesen = sorted(
-        sql_klasoru.glob(f"{numara:03d}_*.sql")
+    dosyalar = sorted(
+        sql_klasoru.glob("[0-9][0-9][0-9]_*.sql")
     )
 
-    assert len(eslesen) == 1, (
-        numara,
-        eslesen
-    )
+    if not dosyalar:
+        raise RuntimeError("Migration dosyasi bulunamadi")
 
-    dosya = eslesen[0]
+    numaralar = [
+        int(dosya.name.split("_", 1)[0])
+        for dosya in dosyalar
+    ]
 
-    betikler.append(
+    if len(numaralar) != len(set(numaralar)):
+        raise RuntimeError("Tekrarlanan migration numarasi var")
+
+    beklenen = list(range(1, max(numaralar) + 1))
+
+    if numaralar != beklenen:
+        eksik = sorted(set(beklenen) - set(numaralar))
+
+        raise RuntimeError(
+            f"Migration numaralari sirali degil. Eksik: {eksik}"
+        )
+
+    return [
         (
             numara,
             "WORKTREE",
@@ -63,110 +72,38 @@ for numara in range(1, 18):
             dosya.as_posix(),
             dosya.read_bytes()
         )
+        for numara, dosya in zip(numaralar, dosyalar)
+    ]
+
+
+def main():
+
+    sql_klasoru = Path("veritabani/pgvector")
+
+    betikler = migration_betikleri(sql_klasoru)
+
+    print(
+        f"BASARILI: 001-{betikler[-1][0]:03d} "
+        f"SQL dosyalari bulundu ({len(betikler)} dosya)"
     )
-
-assert len(betikler) == 17
-
-print("BASARILI: 001-017 SQL dosyalari bulundu")
-
-for numara, dal, commit, dosya, icerik in betikler:
-
-    print(f"{numara:03d}", dosya)
-
-
-konteyner = "vtys_kurulum_test_" + uuid4().hex[:8]
-
-imaj = metin(
-    "docker",
-    "inspect",
-    "vtys_postgres",
-    "--format",
-    "{{.Image}}"
-)
-
-olusturuldu = False
-
-
-def sorgu(sql):
-
-    return metin(
-        "docker",
-        "exec",
-        konteyner,
-        "psql",
-        "-U",
-        "postgres",
-        "-d",
-        "vtys",
-        "-v",
-        "ON_ERROR_STOP=1",
-        "-A",
-        "-t",
-        "-c",
-        sql
-    )
-
-
-try:
-
-    calistir(
-        "docker",
-        "run",
-        "-d",
-        "--name",
-        konteyner,
-        "--network",
-        "none",
-        "--memory",
-        "1g",
-        "--cpus",
-        "2",
-        "-e",
-        "POSTGRES_HOST_AUTH_METHOD=trust",
-        "-e",
-        "POSTGRES_DB=vtys",
-        imaj
-    )
-
-    olusturuldu = True
-
-    print("BASARILI: Izole test konteyneri olusturuldu")
-
-    for _ in range(90):
-
-        sonuc = calistir(
-            "docker",
-            "exec",
-            konteyner,
-            "pg_isready",
-            "-h",
-            "127.0.0.1",
-            "-U",
-            "postgres",
-            "-d",
-            "vtys",
-            kontrol=False
-        )
-
-        if sonuc.returncode == 0:
-            break
-
-        sleep(1)
-
-    else:
-
-        raise RuntimeError(
-            "Test PostgreSQL baslatilamadi"
-        )
-
-    print("BASARILI: Bos PostgreSQL hazir")
 
     for numara, dal, commit, dosya, icerik in betikler:
 
-        calistir(
+        print(f"{numara:03d}", dosya)
+
+
+    konteyner = "vtys_kurulum_test_" + uuid4().hex[:8]
+
+    imaj = "pgvector/pgvector:pg17"
+
+    olusturuldu = False
+
+
+    def sorgu(sql):
+
+        return metin(
             "docker",
             "exec",
-            "-i",
             konteyner,
             "psql",
             "-U",
@@ -175,37 +112,112 @@ try:
             "vtys",
             "-v",
             "ON_ERROR_STOP=1",
-            "-f",
-            "-",
-            veri=icerik
+            "-A",
+            "-t",
+            "-c",
+            sql
         )
 
-        print("BASARILI:", dosya)
 
-    print("\n--- TABLOLAR ---")
+    try:
 
-    print(sorgu("""
+        calistir(
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            konteyner,
+            "--network",
+            "none",
+            "--memory",
+            "1g",
+            "--cpus",
+            "2",
+            "-e",
+            "POSTGRES_HOST_AUTH_METHOD=trust",
+            "-e",
+            "POSTGRES_DB=vtys",
+            imaj
+        )
+
+        olusturuldu = True
+
+        print("BASARILI: Izole test konteyneri olusturuldu")
+
+        for _ in range(90):
+
+            sonuc = calistir(
+                "docker",
+                "exec",
+                konteyner,
+                "pg_isready",
+                "-h",
+                "127.0.0.1",
+                "-U",
+                "postgres",
+                "-d",
+                "vtys",
+                kontrol=False
+            )
+
+            if sonuc.returncode == 0:
+                break
+
+            sleep(1)
+
+        else:
+
+            raise RuntimeError(
+                "Test PostgreSQL baslatilamadi"
+            )
+
+        print("BASARILI: Bos PostgreSQL hazir")
+
+        for numara, dal, commit, dosya, icerik in betikler:
+
+            calistir(
+                "docker",
+                "exec",
+                "-i",
+                konteyner,
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                "vtys",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-f",
+                "-",
+                veri=icerik
+            )
+
+            print("BASARILI:", dosya)
+
+        print("\n--- TABLOLAR ---")
+
+        print(sorgu("""
         SELECT tablename
         FROM pg_tables
         WHERE schemaname = 'public'
         ORDER BY tablename
     """))
 
-    tablo_sayisi = int(sorgu("""
+        tablo_sayisi = int(sorgu("""
         SELECT COUNT(*)
         FROM pg_tables
         WHERE schemaname = 'public'
     """))
 
-    print("Tablo sayisi:", tablo_sayisi)
+        print("Tablo sayisi:", tablo_sayisi)
 
-    assert tablo_sayisi == 17
+        assert tablo_sayisi == 17
 
-    print("BASARILI: 17 tablo olusturuldu")
+        print("BASARILI: 17 tablo olusturuldu")
 
-    print("\n--- KISITLAR ---")
+        print("\n--- KISITLAR ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT contype, COUNT(*)
         FROM pg_constraint
         WHERE connamespace = 'public'::regnamespace
@@ -213,7 +225,7 @@ try:
         ORDER BY contype
     """))
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT COUNT(*)
         FROM pg_constraint
         WHERE connamespace = 'public'::regnamespace
@@ -221,38 +233,38 @@ try:
           AND NOT convalidated
     """) == "0"
 
-    print("BASARILI: Yabanci anahtarlar dogrulanmis")
+        print("BASARILI: Yabanci anahtarlar dogrulanmis")
 
-    print("\n--- GORUNUMLER ---")
+        print("\n--- GORUNUMLER ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT viewname
         FROM pg_views
         WHERE schemaname = 'public'
         ORDER BY viewname
     """))
 
-    print("\n--- SOMUTLASTIRILMIS GORUNUMLER ---")
+        print("\n--- SOMUTLASTIRILMIS GORUNUMLER ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT matviewname
         FROM pg_matviews
         WHERE schemaname = 'public'
         ORDER BY matviewname
     """))
 
-    print("\n--- INDEKSLER ---")
+        print("\n--- INDEKSLER ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT indexname
         FROM pg_indexes
         WHERE schemaname = 'public'
         ORDER BY indexname
     """))
 
-    print("\n--- RLS ---")
+        print("\n--- RLS ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT relname, relrowsecurity
         FROM pg_class
         WHERE relnamespace = 'public'::regnamespace
@@ -260,9 +272,9 @@ try:
         ORDER BY relname
     """))
 
-    print("\n--- POLITIKALAR ---")
+        print("\n--- POLITIKALAR ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT tablename, COUNT(*)
         FROM pg_policies
         WHERE schemaname = 'public'
@@ -270,34 +282,34 @@ try:
         ORDER BY tablename
     """))
 
-    print("\n--- ROLLER ---")
+        print("\n--- ROLLER ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT rolname, rolcanlogin, rolsuper, rolbypassrls
         FROM pg_roles
         WHERE rolname NOT LIKE 'pg_%'
         ORDER BY rolname
     """))
 
-    print("\n--- TETIKLEYICILER ---")
+        print("\n--- TETIKLEYICILER ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT event_object_table, trigger_name
         FROM information_schema.triggers
         WHERE trigger_schema = 'public'
         ORDER BY event_object_table, trigger_name
     """))
 
-    print("\n--- PGVECTOR SURUMU ---")
+        print("\n--- PGVECTOR SURUMU ---")
 
-    print(sorgu("""
+        print(sorgu("""
         SELECT extversion
         FROM pg_extension
         WHERE extname = 'vector'
     """))
 
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT is_nullable
         FROM information_schema.columns
         WHERE table_schema = 'public'
@@ -305,10 +317,10 @@ try:
           AND column_name = 'bellek_kullanimi_bayt'
     """) == "YES"
 
-    print("BASARILI: Eksik bellek olcumleri NULL kabul ediyor")
+        print("BASARILI: Eksik bellek olcumleri NULL kabul ediyor")
 
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT COUNT(*)
         FROM information_schema.columns
         WHERE table_schema = 'public'
@@ -330,23 +342,23 @@ try:
           )
     """) == "6"
 
-    print("BASARILI: RRF icin alti yeni sutun mevcut")
+        print("BASARILI: RRF icin alti yeni sutun mevcut")
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT COUNT(*)
         FROM public.sistem_ayari
         WHERE ayar_id = 1
           AND vektor_veritabani = 'pgvector'
     """) == "1"
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT COUNT(*)
         FROM public.sistem_ayari
     """) == "1"
 
-    print("BASARILI: Sistem ayari varsayilan pgvector")
+        print("BASARILI: Sistem ayari varsayilan pgvector")
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT COUNT(*)
         FROM pg_proc p
         JOIN pg_roles r ON r.oid = p.proowner
@@ -355,9 +367,9 @@ try:
           AND p.prosecdef
     """) == "8"
 
-    print("BASARILI: Sekiz guvenli hesap fonksiyonu")
+        print("BASARILI: Sekiz guvenli hesap fonksiyonu")
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT COUNT(*)
         FROM pg_proc p
         JOIN pg_roles r ON r.oid = p.proowner
@@ -366,9 +378,9 @@ try:
           AND p.prosecdef
     """) == "2"
 
-    print("BASARILI: Iki guvenli sistem ayari fonksiyonu")
+        print("BASARILI: Iki guvenli sistem ayari fonksiyonu")
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT has_function_privilege(
             'uygulama_kimlik_giris',
             'public.giris_bilgisi_oku(text)',
@@ -376,7 +388,7 @@ try:
         )
     """) == "t"
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT has_function_privilege(
             'uygulama',
             'public.giris_bilgisi_oku(text)',
@@ -384,15 +396,15 @@ try:
         )
     """) == "f"
 
-    print("BASARILI: Giris rolu ve uygulama rolu ayrimi")
+        print("BASARILI: Giris rolu ve uygulama rolu ayrimi")
 
-    for rol in (
-        "uygulama",
-        "uygulama_giris",
-        "uygulama_kimlik_giris"
-    ):
+        for rol in (
+            "uygulama",
+            "uygulama_giris",
+            "uygulama_kimlik_giris"
+        ):
 
-        assert sorgu(f"""
+            assert sorgu(f"""
             SELECT has_any_column_privilege(
                 '{rol}',
                 'public.kullanici',
@@ -400,9 +412,9 @@ try:
             )
         """) == "f"
 
-    print("BASARILI: Dogrudan kullanici okuma yetkisi yok")
+        print("BASARILI: Dogrudan kullanici okuma yetkisi yok")
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT rolcanlogin
            AND NOT rolsuper
            AND NOT rolcreatedb
@@ -413,7 +425,7 @@ try:
         WHERE rolname = 'vtys_hata_giris'
     """) == "t"
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT pg_has_role(
             'vtys_hata_giris',
             'vtys_hata_yazici',
@@ -421,15 +433,15 @@ try:
         )
     """) == "t"
 
-    for sutun in (
-        "zaman",
-        "islem_adi",
-        "kaynak_veritabani",
-        "hata_kodu",
-        "mesaj",
-        "kullanici_id"
-    ):
-        assert sorgu(f"""
+        for sutun in (
+            "zaman",
+            "islem_adi",
+            "kaynak_veritabani",
+            "hata_kodu",
+            "mesaj",
+            "kullanici_id"
+        ):
+            assert sorgu(f"""
             SELECT has_column_privilege(
                 'vtys_hata_giris',
                 'public.hata_kaydi',
@@ -438,8 +450,8 @@ try:
             )
         """) == "t"
 
-    for yetki in ("SELECT", "UPDATE", "DELETE"):
-        assert sorgu(f"""
+        for yetki in ("SELECT", "UPDATE", "DELETE"):
+            assert sorgu(f"""
             SELECT has_table_privilege(
                 'vtys_hata_giris',
                 'public.hata_kaydi',
@@ -447,8 +459,8 @@ try:
             )
         """) == "f"
 
-    for yetki in ("SELECT", "UPDATE"):
-        assert sorgu(f"""
+        for yetki in ("SELECT", "UPDATE"):
+            assert sorgu(f"""
             SELECT has_any_column_privilege(
                 'vtys_hata_giris',
                 'public.hata_kaydi',
@@ -456,7 +468,7 @@ try:
             )
         """) == "f"
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT has_sequence_privilege(
             'vtys_hata_giris',
             'public.hata_kaydi_hata_id_seq',
@@ -464,9 +476,9 @@ try:
         )
     """) == "t"
 
-    print("BASARILI: Hata giris rolu ve sinirli yetkileri")
+        print("BASARILI: Hata giris rolu ve sinirli yetkileri")
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT COUNT(*)
         FROM pg_policies
         WHERE schemaname = 'public'
@@ -475,15 +487,15 @@ try:
           AND permissive = 'RESTRICTIVE'
     """) == "1"
 
-    print("BASARILI: KVKK kisitlayici RLS politikasi")
+        print("BASARILI: KVKK kisitlayici RLS politikasi")
 
-    for rol, beklenen in (
-        ("uygulama_kimlik_giris", "t"),
-        ("uygulama", "f"),
-        ("uygulama_giris", "f"),
-        ("eposta_gonderici", "f")
-    ):
-        assert sorgu(f"""
+        for rol, beklenen in (
+            ("uygulama_kimlik_giris", "t"),
+            ("uygulama", "f"),
+            ("uygulama_giris", "f"),
+            ("eposta_gonderici", "f")
+        ):
+            assert sorgu(f"""
             SELECT has_function_privilege(
                 '{rol}',
                 'public.davet_kabul(text,text,boolean)',
@@ -491,63 +503,63 @@ try:
             )
         """) == beklenen
 
-    print("BASARILI: Davet kabul yetkileri")
+        print("BASARILI: Davet kabul yetkileri")
 
-    sonuc = calistir(
-        "docker",
-        "exec",
-        "-i",
-        konteyner,
-        "psql",
-        "-U",
-        "postgres",
-        "-d",
-        "vtys",
-        "-v",
-        "ON_ERROR_STOP=1",
-        "-f",
-        "-",
-        veri=Path(
-            "veritabani/testler/test_015_kvkk_erisim.sql"
-        ).read_bytes()
-    )
+        sonuc = calistir(
+            "docker",
+            "exec",
+            "-i",
+            konteyner,
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            "vtys",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-f",
+            "-",
+            veri=Path(
+                "veritabani/testler/test_015_kvkk_erisim.sql"
+            ).read_bytes()
+        )
 
-    print(sonuc.stdout.decode("utf-8", errors="replace"))
-    print(sonuc.stderr.decode("utf-8", errors="replace"))
+        print(sonuc.stdout.decode("utf-8", errors="replace"))
+        print(sonuc.stderr.decode("utf-8", errors="replace"))
 
-    assert sorgu("""
+        assert sorgu("""
         SELECT COUNT(*)
         FROM public.kullanici
         WHERE kullanici_id IN (9501, 9502, 9503)
     """) == "0"
 
-    print("BASARILI: Gecici KVKK test kayitlari temizlendi")
+        print("BASARILI: Gecici KVKK test kayitlari temizlendi")
 
-    for ad in (
-        "test_007_kullanici_yonetimi.sql",
-        "test_008_paylasim_denetim.sql",
-        "test_008_paylasim_okuma.sql",
-        "test_009_eposta.sql",
-        "test_012_davet_eposta.sql",
-        "test_017_davetli_hasta_denetimi.sql"
-    ):
-
-        sql = (
-            Path("veritabani/testler") / ad
-        ).read_text(encoding="utf-8-sig")
-
-        for tablo, sutun in (
-            ("kullanici", "kullanici_id"),
-            ("sorgu", "sorgu_id"),
-            ("paylasim", "paylasim_id"),
-            ("eposta_kuyrugu", "eposta_id"),
-            ("denetim_kaydi", "kayit_id")
+        for ad in (
+            "test_007_kullanici_yonetimi.sql",
+            "test_008_paylasim_denetim.sql",
+            "test_008_paylasim_okuma.sql",
+            "test_009_eposta.sql",
+            "test_012_davet_eposta.sql",
+            "test_017_davetli_hasta_denetimi.sql"
         ):
-            assert sorgu(
-                f"SELECT COUNT(*) FROM public.{tablo}"
-            ) == "0"
 
-            sorgu(f"""
+            sql = (
+                Path("veritabani/testler") / ad
+            ).read_text(encoding="utf-8-sig")
+
+            for tablo, sutun in (
+                ("kullanici", "kullanici_id"),
+                ("sorgu", "sorgu_id"),
+                ("paylasim", "paylasim_id"),
+                ("eposta_kuyrugu", "eposta_id"),
+                ("denetim_kaydi", "kayit_id")
+            ):
+                assert sorgu(
+                    f"SELECT COUNT(*) FROM public.{tablo}"
+                ) == "0"
+
+                sorgu(f"""
                 SELECT setval(
                     pg_get_serial_sequence(
                         'public.{tablo}', '{sutun}'
@@ -557,29 +569,64 @@ try:
                 )
             """)
 
-        sonuc = calistir(
-            "docker", "exec", "-i", konteyner,
-            "psql", "-U", "postgres", "-d", "vtys",
-            "-v", "ON_ERROR_STOP=1", "-f", "-",
-            veri=sql.encode("utf-8")
-        )
+            sonuc = calistir(
+                "docker", "exec", "-i", konteyner,
+                "psql", "-U", "postgres", "-d", "vtys",
+                "-v", "ON_ERROR_STOP=1", "-f", "-",
+                veri=sql.encode("utf-8")
+            )
 
-        print(sonuc.stdout.decode("utf-8", errors="replace"))
-        print(sonuc.stderr.decode("utf-8", errors="replace"))
-        print("REGRESYON BASARILI:", ad)
+            print(sonuc.stdout.decode("utf-8", errors="replace"))
+            print(sonuc.stderr.decode("utf-8", errors="replace"))
+            print("REGRESYON BASARILI:", ad)
 
-    print("\nTUM BIRLESIK SQL KURULUM TESTLERI BASARILI")
+        if any(betik[0] == 18 for betik in betikler):
 
-finally:
+            test_yolu = Path(
+                "veritabani/testler/test_018_eposta_gonderim_kosullari.sql"
+            )
 
-    if olusturuldu:
+            if not test_yolu.is_file():
+                raise RuntimeError("018 migration testi bulunamadi")
 
-        calistir(
-            "docker",
-            "rm",
-            "-f",
-            "-v",
-            konteyner
-        )
+            sonuc = calistir(
+                "docker",
+                "exec",
+                "-i",
+                konteyner,
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                "vtys",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-f",
+                "-",
+                veri=test_yolu.read_bytes()
+            )
 
-        print("Gecici test konteyneri temizlendi.")
+            print(sonuc.stdout.decode("utf-8", errors="replace"))
+            print(sonuc.stderr.decode("utf-8", errors="replace"))
+
+            print("REGRESYON BASARILI:", test_yolu.name)
+
+        print("\nTUM BIRLESIK SQL KURULUM TESTLERI BASARILI")
+
+    finally:
+
+        if olusturuldu:
+
+            calistir(
+                "docker",
+                "rm",
+                "-f",
+                "-v",
+                konteyner
+            )
+
+            print("Gecici test konteyneri temizlendi.")
+
+
+if __name__ == "__main__":
+    main()

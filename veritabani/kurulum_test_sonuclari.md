@@ -369,3 +369,29 @@ Ortak kopya isaretlemesinde uyumsuzluk raporlanmamistir.
 
 Onceki 46 Python testi ve 7 gercek baglanti kontrolu
 bu calistirmada tekrarlanmamistir. Onceki sonuclari korunur.
+
+
+## Birlesik kurulum testi - 018 dahil (17 Aralik 2026)
+
+- Izole ve bos PostgreSQL 17 Docker konteyneri.
+- pgvector 0.8.7.
+- 001-018 migration betiklerinin tamami basariyla uygulandi.
+- 17 tablo ve 20 yabanci anahtar dogrulandi.
+- Migration secimi dinamik hale getirildi.
+
+| Test | Sonuc |
+|---|---|
+| 007 Kullanici ve yetkilendirme | 36/36 |
+| 008 Paylasim denetimi | 19/19 |
+| 008 Paylasim okuma | 18/18 |
+| 009 E-posta tetikleyicileri | 6/6 |
+| 012 Davet ve e-posta | 13/13 |
+| 015 KVKK erisimi | 14/14 |
+| 017 Davetli hasta denetimi | 3/3 |
+| 018 E-posta gonderim kosullari | 7/7 |
+| Toplam | 116/116 |
+
+Gecici test konteyneri temizlendi.
+Asil vaka veritabanina veri yazilmadi.
+Bu sonuc SQL testlerini kapsar; gercek SMTP ve arayuz
+kabul testleri bu calistirmanin kapsaminda degildir.

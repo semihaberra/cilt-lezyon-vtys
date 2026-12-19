@@ -1,6 +1,8 @@
 # FR-64: ice aktarma klasorunu mevcut koleksiyona ekleme (yukle.ice_aktarma_ekle)
 # Bellek ici Qdrant; gercek veri/sunucu gerekmez.
 # Calistirma: python testler/qdrant_ice_aktarma_test.py   (repo kokunden, PYTHONPATH=.)
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -157,7 +159,8 @@ class YarimBozan:
 
     def delete(self, *a, **k):
         if self.silme_hata:
-            raise ConnectionError("silme basarisiz")
+            raise (self.silme_hata if isinstance(self.silme_hata, BaseException)
+                   else ConnectionError("silme basarisiz"))
         return self.c.delete(*a, **k)
 
     def __getattr__(self, ad):
@@ -202,12 +205,15 @@ def test_7_ctrl_c_geri_alir():
     c = yeni()
     with tempfile.TemporaryDirectory() as d:
         klasor_kur(d, n=300)
+        cikti = io.StringIO()
         try:
-            y.ice_aktarma_ekle(YarimBozan(c, hata=KeyboardInterrupt()), d)
+            with contextlib.redirect_stdout(cikti):
+                y.ice_aktarma_ekle(YarimBozan(c, hata=KeyboardInterrupt()), d)
         except KeyboardInterrupt:
             pass
         else:
             raise AssertionError("KeyboardInterrupt yukari iletilmeli")
+        assert "HATA: KeyboardInterrupt" in cikti.getvalue(), cikti.getvalue()   # bos mesaj yok
         assert sayi(c) == 3, "Ctrl+C sonrasi eklenen noktalar silinmeli"
         assert not os.path.exists(f"{d}/qdrant_yuklendi.txt")
         y.ice_aktarma_ekle(c, d)                   # klasor tikanmadi
@@ -255,10 +261,31 @@ def test_9_yeni_koleksiyona_yeniden_ekleme():
     print("9 isaret dosyasi baska koleksiyona yeniden eklemeyi engellemiyor: tamam")
 
 
+def test_10_geri_alirken_ikinci_ctrl_c():
+    c = yeni()
+    with tempfile.TemporaryDirectory() as d:
+        klasor_kur(d, n=300)
+        cikti = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(cikti):
+                y.ice_aktarma_ekle(YarimBozan(c, silme_hata=KeyboardInterrupt()), d)
+        except ConnectionError:
+            pass            # asil hata yukari iletilir, ikinci Ctrl+C onu ezmez
+        else:
+            raise AssertionError("asil hata yukari iletilmeli")
+        assert "--geri-al" in cikti.getvalue() and "KeyboardInterrupt" in cikti.getvalue(), \
+            cikti.getvalue()
+        assert sayi(c) == 3 + 256        # silinemedi, kurtarma komutu gosterildi
+        y.ice_aktarma_geri_al(c, d, onayla=True)
+        assert sayi(c) == 3
+    print("10 geri alma sirasinda 2. Ctrl+C kurtarma komutunu gosteriyor: tamam")
+
+
 if __name__ == "__main__":
     for t in (test_1_basarili, test_2_hazir_yok_ve_dogrulanmadi, test_3_var_olan_kimlik_hicbir_sey_yuklemez,
               test_4_kayit_ve_vektor_denetimleri, test_5_yarim_kalirsa_geri_alinir,
               test_6_kuru_ve_hedef_denetimi, test_7_ctrl_c_geri_alir,
-              test_8_geri_al_kurtarma_yolu, test_9_yeni_koleksiyona_yeniden_ekleme):
+              test_8_geri_al_kurtarma_yolu, test_9_yeni_koleksiyona_yeniden_ekleme,
+              test_10_geri_alirken_ikinci_ctrl_c):
         t()
     print("TUM TESTLER GECTI")

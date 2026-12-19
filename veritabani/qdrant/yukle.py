@@ -390,15 +390,15 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
         ornek_dogrula(c, ad, df, clip, bio)
         print("Ornek noktalar geri okunup dogrulandi")
     except BaseException as e:      # Ctrl+C (KeyboardInterrupt) de geri almayi atlamaz
-        print("HATA:", e or type(e).__name__)
+        print("HATA:", str(e) or type(e).__name__)
         # yalnizca bu yuklemede eklenmis (onceden var olmadigi denetlenmis) noktalari geri al
         try:
             c.delete(ad, points_selector=m.PointIdsList(points=idler), wait=True)
             kalan = c.count(ad, exact=True).count
             print(f"Bu yuklemede eklenen noktalar silindi; koleksiyonda {kalan} nokta var "
                   f"(baslangic: {onceki}).")
-        except Exception as e2:
-            print(f"UYARI: geri alma tamamlanamadi ({e2}). Klasore isaret dosyasi yazilmadi; "
+        except BaseException as e2:     # geri alma sirasinda 2. Ctrl+C de kurtarma komutunu gostersin
+            print(f"UYARI: geri alma tamamlanamadi ({str(e2) or type(e2).__name__}). Klasore isaret dosyasi yazilmadi; "
                   f"temizlemek icin: python -m veritabani.qdrant.yukle --geri-al {klasor} "
                   f"--koleksiyon {ad} --onayla")
         raise

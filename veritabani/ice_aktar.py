@@ -28,10 +28,12 @@ Akış:
     6. --uygula: önce yedek alınır (NFR-15), vektörler veri/ice_aktarma/ altına
        kaydedilir, kayıtlar tek işlemle PostgreSQL'e yazılır (NFR-14). Görüntü ve
        vektör satırları ON CONFLICT olmadan eklenir: denetimden sonra aynı kimlik
-       eklenmişse işlem geri alınır, var olan vektörlerin üzerine yazılmaz.
-       Vektör klasörü (DBR-115): yazma geri alınırsa silinir; yazma onaylanıp
-       sonraki sayı denetimi tutmazsa korunur ve DOGRULANMADI.txt ile
-       işaretlenir. Yalnızca doğrulanmış yazmada klasöre hazir.txt yazılır;
+       ya da aynı dosya yolu (019) eklenmişse işlem geri alınır, var olan
+       vektörlerin üzerine yazılmaz.
+       Vektör klasörü (DBR-115): yazma kesin olarak geri alınırsa silinir.
+       Sonuç belirsizse (commit sırasında bağlantı koptu, sunucu kapandı, Ctrl+C)
+       ya da yazma onaylanıp sonraki sayı denetimi tutmazsa klasör korunur ve
+       DOGRULANMADI.txt ile işaretlenir. Yalnızca doğrulanmış yazmada klasöre hazir.txt yazılır;
        Qdrant yükleyicisi yalnızca hazir.txt olan klasörleri yüklemelidir.
 Qdrant'a ekleme, kaydedilen vektör dosyasından Sürüm B yükleyicisiyle yapılır.
 kayitlar.json, ust_veri.parquet ile aynı sütun adlarını ve sırasını taşır
@@ -84,7 +86,18 @@ TOPLU_BOYU = 32
 KOPYA_UYARI_ESIGI = 0.99
 YEDEK_BETIGI = Path("veritabani") / "yedekleme" / "yedekle.sh"
 HAZIR_DOSYASI = "hazir.txt"                 # yalnızca doğrulanmış yazmada
-DOGRULANMADI_DOSYASI = "DOGRULANMADI.txt"   # onaylandı ama doğrulanamadı
+DOGRULANMADI_DOSYASI = "DOGRULANMADI.txt"   # sonucu belirsiz ya da doğrulanamadı
+
+# 23505'te hangi kısıtın tetiklendiği. PostgreSQL'in hata metni sunucunun dil
+# ayarına göre değişir ("Key" / "Anahtar"); kısıt adı değişmez.
+GORUNTU_KIMLIK_KISITI = "goruntu_pkey"        # 002: goruntu_id PRIMARY KEY (varsayılan ad)
+DOSYA_YOLU_KISITI = "uq_goruntu_dosya_yolu"   # 019: UNIQUE (dosya_yolu)
+
+# Bu SQLSTATE'lerde işlemin akıbeti bilinemez: 08 bağlantı hataları,
+# 57 sunucu kapanması / işlem iptali, 40003 "işlemin sonucu bilinmiyor".
+# sqlstate'in hiç olmaması da (sunucudan cevap gelmedi) belirsizdir.
+BELIRSIZ_SQLSTATE_SINIFLARI = ("08", "57")
+BELIRSIZ_SQLSTATELER = ("40003",)
 
 # lezyon tablosundaki sırayla (toplu_yukle ile aynı)
 LEZYON_ALANLARI = ("kotu_huylu", "hasta_id", "teshis_kod", "bolge_kod")
@@ -113,7 +126,13 @@ class IceAktarmaHatasi(Exception):
 
 
 class YazmaGeriAlindi(IceAktarmaHatasi):
-    """PostgreSQL işlemi geri alındı; veritabanına hiçbir kayıt yazılmadı."""
+    """PostgreSQL işlemi kesin olarak geri alındı (sunucu hata bildirdi ya da hata
+    commit'ten önce çıktı); veritabanına hiçbir kayıt yazılmadı."""
+
+
+class YazmaSonucuBelirsiz(IceAktarmaHatasi):
+    """PostgreSQL'den işlemin sonucu alınamadı (ör. commit sırasında bağlantı koptu);
+    kayıtlar veritabanında olabilir de olmayabilir de."""
 
 
 class YazmaSonrasiDogrulamaHatasi(IceAktarmaHatasi):
@@ -745,6 +764,29 @@ def vektorleri_kaydet(kayitlar: list, vektorler: dict, durum: VeritabaniDurumu,
     return klasor
 
 
+def sonuc_belirsiz_mi(sqlstate: str | None) -> bool:
+    """Sunucu bir hata cevabı verdiyse işlem geri alınmıştır: sonuç kesindir.
+    Cevap gelmediyse (sqlstate yok) ya da hata bağlantı / sunucu kapanması
+    sınıfındaysa commit'in sonucu bilinemez."""
+    return (sqlstate is None
+            or sqlstate[:2] in BELIRSIZ_SQLSTATE_SINIFLARI
+            or sqlstate in BELIRSIZ_SQLSTATELER)
+
+
+def benzersizlik_mesaji(kisit: str | None) -> str:
+    """23505 için kullanıcı mesajı; hangi değerin çakıştığı kısıt adından anlaşılır."""
+    if kisit == GORUNTU_KIMLIK_KISITI:
+        neden = "aynı görüntü kimliğiyle başka bir kayıt eklenmiş"
+    elif kisit == DOSYA_YOLU_KISITI:
+        neden = ("aynı dosya yoluyla başka bir görüntü eklenmiş "
+                 "(bir dosya yolu yalnızca bir görüntüye ait olabilir)")
+    else:
+        neden = ("benzersiz olması gereken bir değer başka bir kayıtta kullanılmış "
+                 f"(kısıt: {kisit or 'bilinmiyor'})")
+    return (f"Denetimden sonra {neden} (SQLSTATE 23505); var olan kayıtların ve "
+            "vektörlerin üzerine yazılmadı, işlem geri alındı, hiçbir kayıt yazılmadı.")
+
+
 def postgresqle_yaz(kayitlar: list, vektorler: dict, durum: VeritabaniDurumu, dsn: str) -> int:
     def kayit_uret():
         # kayitlar.json ile aynı değerler: iki veritabanına giden bilgi ayrışmasın
@@ -756,14 +798,17 @@ def postgresqle_yaz(kayitlar: list, vektorler: dict, durum: VeritabaniDurumu, ds
 
     try:
         # yalnizca_yeni: görüntü ve vektör satırları ON CONFLICT olmadan eklenir;
-        # denetimden sonra aynı kimlik eklenmişse 23505 ile tümü geri alınır.
+        # denetimden sonra aynı kimlik ya da dosya yolu (019) eklenmişse 23505 ile
+        # tümü geri alınır. Commit, toplu_yukle'deki bağlantı bloğundan çıkılırken
+        # yapılır; ondan sonra çalışan sorgu yoktur.
         yuklenen = PgvectorDeposu(dsn).toplu_yukle(kayit_uret(), yalnizca_yeni=True)
-    except errors.UniqueViolation:
-        raise YazmaGeriAlindi(
-            "Denetimden sonra aynı görüntü kimliğiyle başka bir kayıt eklenmiş (SQLSTATE 23505); "
-            "var olan vektörlerin üzerine yazılmadı, işlem geri alındı, hiçbir kayıt "
-            "yazılmadı.") from None
+    except errors.UniqueViolation as h:
+        raise YazmaGeriAlindi(benzersizlik_mesaji(h.diag.constraint_name)) from None
     except psycopg.Error as h:
+        if sonuc_belirsiz_mi(h.sqlstate):
+            raise YazmaSonucuBelirsiz(
+                f"PostgreSQL'den işlemin sonucu alınamadı (SQLSTATE {h.sqlstate or 'yok'}); "
+                "işlem onaylanmış da olabilir, geri alınmış da.") from None
         raise YazmaGeriAlindi(
             f"PostgreSQL hatası (SQLSTATE {h.sqlstate}); işlem geri alındı, hiçbir kayıt yazılmadı.") from None
     except ValueError as h:
@@ -798,9 +843,28 @@ def _klasoru_sil(klasor: Path) -> bool:
     return not klasor.exists()
 
 
+def _dogrulanmadi_isaretle(klasor: Path, neden: str) -> None:
+    """Klasörü korur ve Qdrant aktarımına hazır olmadığını işaretler."""
+    try:
+        (klasor / DOGRULANMADI_DOSYASI).write_text(
+            f"{datetime.now():%Y-%m-%d %H:%M:%S}\n{neden}\n"
+            "Kayıtlar PostgreSQL'de olabilir. Bu klasör Qdrant'a aktarılmadan önce "
+            "veritabanıyla karşılaştırılmalıdır.\n", encoding="utf-8")
+    except OSError:
+        pass
+    print(f"UYARI: Vektör klasörü korundu ama Qdrant aktarımına hazır değil "
+          f"({HAZIR_DOSYASI} yazılmadı): {klasor}\n"
+          f"  Neden: {neden}\n"
+          f"  Denetim: {klasor / 'kimlikler.csv'} içindeki görüntülerin goruntu ve "
+          "goruntu_vektoru tablolarında olup olmadığına bakın; hiçbiri yoksa klasör "
+          "silinebilir.")
+
+
 def yaz_ve_isaretle(klasor: Path, yaz) -> int:
     """yaz() PostgreSQL'e yazar; sonuca göre vektör klasörü (DBR-115):
-      - yazma geri alındı       -> silinir (silinemezse açıkça uyarılır)
+      - yazma kesin geri alındı -> silinir (silinemezse açıkça uyarılır)
+      - sonucu belirsiz         -> korunur, DOGRULANMADI.txt yazılır, hazir.txt yazılmaz
+                                   (commit sırasında bağlantı koptu, sunucu kapandı, Ctrl+C)
       - onaylandı, doğrulanmadı -> korunur, DOGRULANMADI.txt yazılır, hazir.txt yazılmaz
       - onaylandı ve doğrulandı -> hazir.txt yazılır
     İşaret olumludur: hazir.txt yoksa klasör Qdrant aktarımına hazır sayılmaz;
@@ -814,16 +878,13 @@ def yaz_ve_isaretle(klasor: Path, yaz) -> int:
             print(f"UYARI: Yazma geri alındı ama vektör klasörü silinemedi: {klasor}. "
                   "Elle silin; içindeki vektörler Qdrant'a yüklenmemeli.")
         raise
-    except YazmaSonrasiDogrulamaHatasi as h:
-        try:
-            (klasor / DOGRULANMADI_DOSYASI).write_text(
-                f"{datetime.now():%Y-%m-%d %H:%M:%S}\n{h}\n"
-                "Kayıtlar PostgreSQL'de olabilir. Bu klasör Qdrant'a aktarılmadan önce "
-                "veritabanıyla karşılaştırılmalıdır.\n", encoding="utf-8")
-        except OSError:
-            pass
-        print(f"UYARI: Vektör klasörü korundu ama Qdrant aktarımına hazır değil "
-              f"({HAZIR_DOSYASI} yazılmadı): {klasor}")
+    except (YazmaSonucuBelirsiz, YazmaSonrasiDogrulamaHatasi) as h:
+        _dogrulanmadi_isaretle(klasor, str(h))
+        raise
+    except KeyboardInterrupt:
+        _dogrulanmadi_isaretle(
+            klasor, "Yazma sırasında kesildi (Ctrl+C); işlem onaylanmış da olabilir, "
+                    "geri alınmış da.")
         raise
     (klasor / HAZIR_DOSYASI).write_text(
         f"{datetime.now():%Y-%m-%d %H:%M:%S}\n"

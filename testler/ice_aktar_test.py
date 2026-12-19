@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import psycopg
 import pytest
 
 from veritabani import ice_aktar as ia
@@ -333,6 +334,85 @@ def test_dogrulanan_yazmada_klasor_hazir_isaretlenir(tmp_path):
     assert ia.yaz_ve_isaretle(k, lambda: 3) == 3
     assert (k / ia.HAZIR_DOSYASI).exists()
     assert not (k / ia.DOGRULANMADI_DOSYASI).exists()
+
+
+# --- Commit sonucu belirsizse klasör korunur (Nehir #27) ------------------------
+
+@pytest.mark.parametrize("sqlstate, belirsiz", [
+    (None, True),        # sunucudan cevap gelmedi
+    ("08006", True),     # bağlantı koptu
+    ("57P01", True),     # sunucu kapatılıyor
+    ("40003", True),     # işlemin sonucu bilinmiyor
+    ("23505", False),    # sunucu hata bildirdi: işlem geri alındı
+    ("22P02", False),    # geçersiz değer: işlem geri alındı
+    ("40001", False),    # serileştirme hatası: sunucu geri aldı
+])
+def test_sonuc_belirsiz_mi(sqlstate, belirsiz):
+    assert ia.sonuc_belirsiz_mi(sqlstate) is belirsiz
+
+
+@pytest.mark.parametrize("kisit, beklenen", [
+    ("goruntu_pkey", "görüntü kimliği"),
+    ("uq_goruntu_dosya_yolu", "dosya yolu"),
+    ("baska_kisit", "kısıt: baska_kisit"),
+    (None, "kısıt: bilinmiyor"),
+])
+def test_benzersizlik_mesaji_kisita_gore(kisit, beklenen):
+    mesaj = ia.benzersizlik_mesaji(kisit)
+    assert beklenen in mesaj
+    assert "23505" in mesaj and "geri alındı" in mesaj
+
+
+class _SahteDepo:
+    def __init__(self, hata):
+        self.hata = hata
+
+    def toplu_yukle(self, kayitlar, yalnizca_yeni=False):
+        raise self.hata
+
+
+def _yazmayi_dene(monkeypatch, hata):
+    monkeypatch.setattr(ia, "PgvectorDeposu", lambda dsn: _SahteDepo(hata))
+    ia.postgresqle_yaz([], {}, durum(), "dsn")
+
+
+def test_baglanti_koparsa_sonuc_belirsiz_sayilir(monkeypatch):
+    with pytest.raises(ia.YazmaSonucuBelirsiz, match="onaylanmış da olabilir"):
+        _yazmayi_dene(monkeypatch, psycopg.OperationalError("baglanti koptu"))
+
+
+def test_sunucu_kapanirken_sonuc_belirsiz_sayilir(monkeypatch):
+    with pytest.raises(ia.YazmaSonucuBelirsiz, match="57P01"):
+        _yazmayi_dene(monkeypatch, psycopg.errors.AdminShutdown("kapaniyor"))
+
+
+def test_benzersizlik_hatasi_kesin_geri_alma_sayilir(monkeypatch):
+    with pytest.raises(ia.YazmaGeriAlindi, match="23505"):
+        _yazmayi_dene(monkeypatch, psycopg.errors.UniqueViolation("zaten var"))
+
+
+def test_sunucu_hatasi_kesin_geri_alma_sayilir(monkeypatch):
+    with pytest.raises(ia.YazmaGeriAlindi, match="22P02"):
+        _yazmayi_dene(monkeypatch, psycopg.errors.InvalidTextRepresentation("gecersiz"))
+
+
+def test_sonucu_belirsiz_yazmada_klasor_korunur_ama_hazir_degil(tmp_path, capsys):
+    k = _klasor(tmp_path)
+    with pytest.raises(ia.YazmaSonucuBelirsiz):
+        ia.yaz_ve_isaretle(k, _hata_veren(ia.YazmaSonucuBelirsiz))
+    assert (k / "kimlikler.csv").exists()
+    assert (k / ia.DOGRULANMADI_DOSYASI).exists()
+    assert not (k / ia.HAZIR_DOSYASI).exists()
+    assert "silindi" not in capsys.readouterr().out
+
+
+def test_yazma_ctrl_c_ile_kesilirse_klasor_korunur(tmp_path):
+    k = _klasor(tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        ia.yaz_ve_isaretle(k, _hata_veren(KeyboardInterrupt))
+    assert (k / "kimlikler.csv").exists()
+    assert "Ctrl+C" in (k / ia.DOGRULANMADI_DOSYASI).read_text(encoding="utf-8")
+    assert not (k / ia.HAZIR_DOSYASI).exists()
 
 
 # --- Qdrant dosyası: ust_veri.parquet ile aynı sütunlar ---------------------------

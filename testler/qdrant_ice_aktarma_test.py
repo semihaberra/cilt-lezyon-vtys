@@ -1,6 +1,6 @@
 # FR-64: ice aktarma klasorunu mevcut koleksiyona ekleme (yukle.ice_aktarma_ekle)
 # Bellek ici Qdrant; gercek veri/sunucu gerekmez.
-# Calistirma: python testler/ice_aktarma_test.py   (repo kokunden, PYTHONPATH=.)
+# Calistirma: python testler/qdrant_ice_aktarma_test.py   (repo kokunden, PYTHONPATH=.)
 import json
 import os
 import tempfile
@@ -35,8 +35,8 @@ def klasor_kur(d, n=5, hazir=True, kayitlar=None, bozma=None):
     clip, bio = norm(rng.normal(size=(n, 512))), norm(rng.normal(size=(n, 512)))
     if bozma:
         clip, bio = bozma(clip, bio)
-    pd.DataFrame({"goruntu_id": [f"ISIC_X{i:03d}" for i in range(n)]}).to_csv(
-        f"{d}/kimlikler.csv", index=False)
+    pd.DataFrame({"sira": range(n), "goruntu_id": [f"ISIC_X{i:03d}" for i in range(n)]}).to_csv(
+        f"{d}/kimlikler.csv", index=False)       # ice_aktar.py ayni bicimde 'sira' sutunu yazar
     np.save(f"{d}/vektorler_clip.npy", clip)
     np.save(f"{d}/vektorler_biomedclip.npy", bio)
     with open(f"{d}/kayitlar.json", "w", encoding="utf-8") as f:
@@ -79,7 +79,7 @@ def sayi(c):
     return c.count("v1", exact=True).count
 
 
-def t1_basarili():
+def test_1_basarili():
     c = yeni()
     with tempfile.TemporaryDirectory() as d:
         klasor_kur(d)
@@ -91,12 +91,12 @@ def t1_basarili():
         assert p["yas"] == 47 and isinstance(p["yas"], int) and p["kopya_mi"] is False
         assert p["kopya_asil_id"] is None and "genislik" not in p and "yukseklik" not in p
         # ayni klasor ikinci kez yuklenmez
-        hata_bekle(lambda: y.ice_aktarma_ekle(c, d), "daha once yuklenmis")
+        hata_bekle(lambda: y.ice_aktarma_ekle(c, d), "daha once v1 koleksiyonuna yuklenmis")
         assert sayi(c) == 8
     print("1 basarili ekleme, payload ve isaret dosyasi: tamam")
 
 
-def t2_hazir_yok_ve_dogrulanmadi():
+def test_2_hazir_yok_ve_dogrulanmadi():
     c = yeni()
     with tempfile.TemporaryDirectory() as d:
         klasor_kur(d, hazir=False)
@@ -108,7 +108,7 @@ def t2_hazir_yok_ve_dogrulanmadi():
     print("2 hazir.txt yok / DOGRULANMADI.txt var -> yuklenmiyor: tamam")
 
 
-def t3_var_olan_kimlik_hicbir_sey_yuklemez():
+def test_3_var_olan_kimlik_hicbir_sey_yuklemez():
     c = yeni()
     with tempfile.TemporaryDirectory() as d:
         # 5 kayittan biri koleksiyonda zaten var (ISIC_M0)
@@ -123,7 +123,7 @@ def t3_var_olan_kimlik_hicbir_sey_yuklemez():
     print("3 bir kimlik bile varsa hicbir sey yuklenmiyor: tamam")
 
 
-def t4_kayit_ve_vektor_denetimleri():
+def test_4_kayit_ve_vektor_denetimleri():
     c = yeni()
     for ad, kur, parca in [
         ("sira", lambda d: klasor_kur(d, kayitlar=[kayit(i) for i in (1, 0, 2, 3, 4)]),
@@ -149,9 +149,16 @@ def t4_kayit_ve_vektor_denetimleri():
 
 
 class YarimBozan:
-    """upsert'in ikinci grubunda hata verir; gercek istemciye iletir."""
-    def __init__(self, c):
+    """upsert'in ikinci grubunda hata verir (ya da Ctrl+C simule eder); gercek istemciye iletir."""
+    def __init__(self, c, hata=None, silme_hata=False):
         self.c, self.n = c, 0
+        self.hata = hata or ConnectionError("baglanti koptu")
+        self.silme_hata = silme_hata
+
+    def delete(self, *a, **k):
+        if self.silme_hata:
+            raise ConnectionError("silme basarisiz")
+        return self.c.delete(*a, **k)
 
     def __getattr__(self, ad):
         return getattr(self.c, ad)
@@ -159,11 +166,11 @@ class YarimBozan:
     def upsert(self, *a, **k):
         self.n += 1
         if self.n == 2:
-            raise ConnectionError("baglanti koptu")
+            raise self.hata
         return self.c.upsert(*a, **k)
 
 
-def t5_yarim_kalirsa_geri_alinir():
+def test_5_yarim_kalirsa_geri_alinir():
     c = yeni()
     with tempfile.TemporaryDirectory() as d:
         klasor_kur(d, n=300)  # 256 + 44 -> iki grup
@@ -176,7 +183,7 @@ def t5_yarim_kalirsa_geri_alinir():
     print("5 yarim kalan yukleme geri aliniyor, mevcut noktalar korunuyor: tamam")
 
 
-def t6_kuru_ve_hedef_denetimi():
+def test_6_kuru_ve_hedef_denetimi():
     c = yeni()
     with tempfile.TemporaryDirectory() as d:
         klasor_kur(d)
@@ -191,9 +198,67 @@ def t6_kuru_ve_hedef_denetimi():
     print("6 --kuru, olmayan koleksiyon, yanlis vektor yapisi, acik ad: tamam")
 
 
+def test_7_ctrl_c_geri_alir():
+    c = yeni()
+    with tempfile.TemporaryDirectory() as d:
+        klasor_kur(d, n=300)
+        try:
+            y.ice_aktarma_ekle(YarimBozan(c, hata=KeyboardInterrupt()), d)
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("KeyboardInterrupt yukari iletilmeli")
+        assert sayi(c) == 3, "Ctrl+C sonrasi eklenen noktalar silinmeli"
+        assert not os.path.exists(f"{d}/qdrant_yuklendi.txt")
+        y.ice_aktarma_ekle(c, d)                   # klasor tikanmadi
+        assert sayi(c) == 303
+    print("7 Ctrl+C yuklemeyi geri aliyor, klasor tikanmiyor: tamam")
+
+
+def test_8_geri_al_kurtarma_yolu():
+    c = yeni()
+    with tempfile.TemporaryDirectory() as d:
+        klasor_kur(d, n=300)
+        # geri alma da basarisiz olursa noktalar kalir; mesaj --geri-al komutunu gostermeli
+        hata_bekle(lambda: y.ice_aktarma_ekle(YarimBozan(c, silme_hata=True), d), "baglanti koptu")
+        assert sayi(c) == 3 + 256, "ilk grup yazilmis, silinememis olmali"
+        # kimlikler var oldugu icin yeniden yukleme reddedilir (tikanma)
+        hata_bekle(lambda: y.ice_aktarma_ekle(c, d), "zaten var")
+        # onaysiz --geri-al silmez
+        y.ice_aktarma_geri_al(c, d)
+        assert sayi(c) == 3 + 256
+        # onayli --geri-al yalnizca bu klasorun noktalarini siler
+        y.ice_aktarma_geri_al(c, d, onayla=True)
+        assert sayi(c) == 3
+        y.ice_aktarma_ekle(c, d)
+        assert sayi(c) == 303
+        # basariyla yuklenmis klasor geri alinmaz
+        hata_bekle(lambda: y.ice_aktarma_geri_al(c, d, onayla=True), "basariyla yuklenmis")
+        assert sayi(c) == 303
+    print("8 --geri-al: onaysiz silmez, onayla ile yalniz klasorun noktalarini siler: tamam")
+
+
+def test_9_yeni_koleksiyona_yeniden_ekleme():
+    c = yeni()
+    with tempfile.TemporaryDirectory() as d:
+        klasor_kur(d)
+        y.ice_aktarma_ekle(c, d)
+        # tam yeniden kurulum: yeni koleksiyon (icinde bu klasor yok)
+        c.create_collection("v2", vectors_config={
+            "clip": m.VectorParams(size=512, distance=m.Distance.COSINE),
+            "biomedclip": m.VectorParams(size=512, distance=m.Distance.COSINE)})
+        hata_bekle(lambda: y.ice_aktarma_ekle(c, d, koleksiyon="v1"), "daha once v1")
+        y.ice_aktarma_ekle(c, d, koleksiyon="v2")
+        assert c.count("v2", exact=True).count == 5
+        assert y._yuklenmis_koleksiyonlar(d) == ["v1", "v2"]
+        hata_bekle(lambda: y.ice_aktarma_ekle(c, d, koleksiyon="v2"), "daha once v2")
+    print("9 isaret dosyasi baska koleksiyona yeniden eklemeyi engellemiyor: tamam")
+
+
 if __name__ == "__main__":
-    for t in (t1_basarili, t2_hazir_yok_ve_dogrulanmadi, t3_var_olan_kimlik_hicbir_sey_yuklemez,
-              t4_kayit_ve_vektor_denetimleri, t5_yarim_kalirsa_geri_alinir,
-              t6_kuru_ve_hedef_denetimi):
+    for t in (test_1_basarili, test_2_hazir_yok_ve_dogrulanmadi, test_3_var_olan_kimlik_hicbir_sey_yuklemez,
+              test_4_kayit_ve_vektor_denetimleri, test_5_yarim_kalirsa_geri_alinir,
+              test_6_kuru_ve_hedef_denetimi, test_7_ctrl_c_geri_alir,
+              test_8_geri_al_kurtarma_yolu, test_9_yeni_koleksiyona_yeniden_ekleme):
         t()
     print("TUM TESTLER GECTI")

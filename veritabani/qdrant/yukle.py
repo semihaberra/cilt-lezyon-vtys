@@ -6,6 +6,7 @@
 #
 #   FR-64 (ice aktarma klasoru, mevcut koleksiyona ekleme):
 #   python -m veritabani.qdrant.yukle --ekle veri/ice_aktarma/<klasor> [--kuru]
+#   python -m veritabani.qdrant.yukle --geri-al veri/ice_aktarma/<klasor> [--onayla]   (yarim kalirsa)
 #
 # Guvenlik kurallari:
 #   * Var olan bir koleksiyonun uzerine, --uzerine-yaz verilmedikce yazilmaz.
@@ -266,8 +267,6 @@ def ice_aktarma_oku(klasor):
     if not os.path.isfile(os.path.join(klasor, HAZIR)):
         raise YuklemeHatasi(f"{klasor} icinde {HAZIR} yok: PostgreSQL yazimi onaylanmadan "
                             "Qdrant'a yuklenmez.")
-    if os.path.isfile(os.path.join(klasor, YUKLENDI)):
-        raise YuklemeHatasi(f"{klasor} daha once yuklenmis ({YUKLENDI} var), tekrar yuklenmez.")
     for dosya in ("kimlikler.csv", "vektorler_clip.npy", "vektorler_biomedclip.npy",
                   "kayitlar.json"):
         if not os.path.isfile(os.path.join(klasor, dosya)):
@@ -324,6 +323,17 @@ def _hedef_koleksiyon(c, koleksiyon, alias):
     return ad
 
 
+def _yuklenmis_koleksiyonlar(klasor):
+    """qdrant_yuklendi.txt'teki 'koleksiyon: <ad>' satirlari (klasor birden cok koleksiyona
+    yuklenmis olabilir)."""
+    yol = os.path.join(klasor, YUKLENDI)
+    if not os.path.isfile(yol):
+        return []
+    with open(yol, encoding="utf-8") as f:
+        return [s.split(":", 1)[1].strip() for s in f.read().splitlines()
+                if s.startswith("koleksiyon:")]
+
+
 def _var_olanlar(c, ad, idler, parca=500):
     var = []
     for b in range(0, len(idler), parca):
@@ -337,7 +347,18 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
     ad = _hedef_koleksiyon(c, koleksiyon, alias)
     idler = [str(uuid.uuid5(AD_ALANI, g)) for g in df["goruntu_id"]]
 
-    # Qdrant'ta islem yok: tek bir kimlik bile varsa HICBIR SEY yuklenmez
+    onceki_hedefler = _yuklenmis_koleksiyonlar(klasor)
+    if ad in onceki_hedefler:
+        raise YuklemeHatasi(f"{klasor} daha once {ad} koleksiyonuna yuklenmis ({YUKLENDI} var), "
+                            "tekrar yuklenmez.")
+    if onceki_hedefler:     # tam yeniden kurulumdan sonra klasor yeni koleksiyona eklenebilir
+        print(f"Bilgi: klasor daha once {', '.join(onceki_hedefler)} koleksiyonuna yuklenmisti; "
+              f"{ad} icin yeniden ekleniyor.")
+
+    # Qdrant'ta islem yok: tek bir kimlik bile varsa HICBIR SEY yuklenmez.
+    # Bilinen sinir: denetim ile yazma arasinda baska bir surec ayni kimligi eklerse upsert onu ezer
+    # ve geri alma onu siler. Tek operatorlu kurulumda kabul edilir (018'deki gibi bilerek
+    # birakilan pencere, README'de belirtilmistir).
     var = set(_var_olanlar(c, ad, idler))
     if var:
         ornek = [g for g, i in zip(df["goruntu_id"], idler) if i in var][:5]
@@ -368,8 +389,8 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
             raise RuntimeError(f"Nokta sayisi uyusmuyor: {sonra}, beklenen {onceki + len(df)}")
         ornek_dogrula(c, ad, df, clip, bio)
         print("Ornek noktalar geri okunup dogrulandi")
-    except Exception as e:
-        print("HATA:", e)
+    except BaseException as e:      # Ctrl+C (KeyboardInterrupt) de geri almayi atlamaz
+        print("HATA:", e or type(e).__name__)
         # yalnizca bu yuklemede eklenmis (onceden var olmadigi denetlenmis) noktalari geri al
         try:
             c.delete(ad, points_selector=m.PointIdsList(points=idler), wait=True)
@@ -377,50 +398,95 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
             print(f"Bu yuklemede eklenen noktalar silindi; koleksiyonda {kalan} nokta var "
                   f"(baslangic: {onceki}).")
         except Exception as e2:
-            print(f"UYARI: geri alma tamamlanamadi ({e2}); {ad} icindeki bu klasorun "
-                  "kimliklerini elle denetle. Klasore isaret dosyasi yazilmadi.")
+            print(f"UYARI: geri alma tamamlanamadi ({e2}). Klasore isaret dosyasi yazilmadi; "
+                  f"temizlemek icin: python -m veritabani.qdrant.yukle --geri-al {klasor} "
+                  f"--koleksiyon {ad} --onayla")
         raise
 
     try:
-        with open(os.path.join(klasor, YUKLENDI), "w", encoding="utf-8") as f:
+        with open(os.path.join(klasor, YUKLENDI), "a", encoding="utf-8") as f:
             f.write(f"koleksiyon: {ad}\nnokta: {len(df)}\nonceki: {onceki}\nsonraki: {sonra}\n"
-                    f"zaman: {datetime.now().isoformat(timespec='seconds')}\n")
+                    f"zaman: {datetime.now().isoformat(timespec='seconds')}\n\n")
     except OSError as e:
         print(f"UYARI: yukleme dogrulandi ama {YUKLENDI} yazilamadi ({e}); "
               "klasoru tekrar yukleme (kimlikler var oldugu icin zaten reddedilir).")
     print(f"Tamam: {len(df)} nokta eklendi, {ad} simdi {sonra} nokta.")
 
 
+def ice_aktarma_geri_al(c, klasor, koleksiyon=None, alias=ALIAS, onayla=False):
+    """Yarim kalmis bir yuklemeden (Ctrl+C, kesinti) kalan noktalari siler. Yalnizca klasor bu
+    koleksiyona BASARIYLA yuklenmemisse (isaret dosyasi o koleksiyonu icermiyorsa) calisir."""
+    yol = os.path.join(klasor, "kimlikler.csv")
+    if not os.path.isfile(yol):
+        raise YuklemeHatasi(f"{yol} bulunamadi")
+    tablo = pd.read_csv(yol)
+    if "goruntu_id" not in tablo.columns:
+        raise YuklemeHatasi("kimlikler.csv icinde 'goruntu_id' sutunu yok")
+    ad = _hedef_koleksiyon(c, koleksiyon, alias)
+    if ad in _yuklenmis_koleksiyonlar(klasor):
+        raise YuklemeHatasi(f"{klasor} {ad} koleksiyonuna basariyla yuklenmis ({YUKLENDI} var); "
+                            "geri alma yalnizca yarim kalan yuklemeler icindir.")
+    idler = [str(uuid.uuid5(AD_ALANI, str(g))) for g in tablo["goruntu_id"]]
+    var = _var_olanlar(c, ad, idler)
+    if not var:
+        print(f"{ad} icinde bu klasorun hicbir noktasi yok; silinecek bir sey yok.")
+        return
+    print(f"{ad} icinde bu klasorun {len(var)}/{len(idler)} noktasi var.")
+    if not onayla:
+        print("Silmek icin --onayla ekle. Yalnizca bu noktalarin yarim kalan yuklemeden "
+              "geldiginden eminsen kullan: ayni kimlikler baska yolla yuklendiyse onlar da silinir.")
+        return
+    onceki = c.count(ad, exact=True).count
+    c.delete(ad, points_selector=m.PointIdsList(points=var), wait=True)
+    sonra = c.count(ad, exact=True).count
+    if sonra != onceki - len(var):
+        raise RuntimeError(f"Silme sonrasi nokta sayisi tutmuyor: {sonra}, beklenen "
+                           f"{onceki - len(var)}")
+    print(f"{len(var)} nokta silindi; {ad} simdi {sonra} nokta. Klasor yeniden yuklenebilir.")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Vektorleri ve payload'i Qdrant'a yukler.")
     ap.add_argument("klasor", help="kimlikler.csv ve vektorler_*.npy klasoru, orn. veri/gercek "
-                                   "(--ekle ile: ice aktarma klasoru)")
+                                   "(--ekle / --geri-al ile: ice aktarma klasoru)")
     ap.add_argument("ad", nargs="?", help="olusturulacak koleksiyon adi, orn. vakalar_v5 "
-                                          "(--ekle ile verilmez)")
+                                          "(--ekle / --geri-al ile verilmez)")
     ap.add_argument("--alias", default=ALIAS)
     ap.add_argument("--ust-veri", default=UST_VERI)
     ap.add_argument("--uzerine-yaz", action="store_true",
                     help="ayni adli, takma adla kullanilmayan koleksiyonu silip yeniden kur")
     ap.add_argument("--ekle", action="store_true",
                     help="FR-64: klasoru mevcut koleksiyona ekle (yeni koleksiyon kurmaz)")
-    ap.add_argument("--koleksiyon", help="--ekle ile: hedef koleksiyon (bos: takma adin hedefi)")
+    ap.add_argument("--geri-al", action="store_true",
+                    help="FR-64: yarim kalan --ekle yuklemesinin noktalarini sil (tikanan klasoru kurtarir)")
+    ap.add_argument("--koleksiyon", help="--ekle / --geri-al ile: hedef koleksiyon "
+                                         "(bos: takma adin hedefi)")
     ap.add_argument("--kuru", action="store_true",
                     help="--ekle ile: yalniz denetle, hicbir sey yukleme")
+    ap.add_argument("--onayla", action="store_true", help="--geri-al ile: silmeyi onayla")
     a = ap.parse_args(argv)
-    if a.ekle:
+    if a.ekle and a.geri_al:
+        ap.error("--ekle ve --geri-al birlikte verilmez")
+    if a.ekle or a.geri_al:
         if a.ad or a.uzerine_yaz:
-            ap.error("--ekle ile koleksiyon adi ve --uzerine-yaz verilmez")
+            ap.error("--ekle / --geri-al ile koleksiyon adi ve --uzerine-yaz verilmez")
+        if a.kuru and not a.ekle:
+            ap.error("--kuru yalniz --ekle ile kullanilir")
+        if a.onayla and not a.geri_al:
+            ap.error("--onayla yalniz --geri-al ile kullanilir")
     else:
         if not a.ad:
-            ap.error("koleksiyon adi gerekli (ya da --ekle kullan)")
-        if a.koleksiyon or a.kuru:
-            ap.error("--koleksiyon ve --kuru yalniz --ekle ile kullanilir")
+            ap.error("koleksiyon adi gerekli (ya da --ekle / --geri-al kullan)")
+        if a.koleksiyon or a.kuru or a.onayla:
+            ap.error("--koleksiyon, --kuru ve --onayla yalniz --ekle / --geri-al ile kullanilir")
     load_dotenv()
     c = QdrantClient(url=os.getenv("QDRANT_URL", "http://localhost:6333"),
                      api_key=os.getenv("QDRANT_ANAHTAR"), timeout=600)
     try:
         if a.ekle:
             ice_aktarma_ekle(c, a.klasor, a.koleksiyon, a.alias, a.kuru)
+        elif a.geri_al:
+            ice_aktarma_geri_al(c, a.klasor, a.koleksiyon, a.alias, a.onayla)
         else:
             yukle(c, a.klasor, a.ad, a.alias, a.ust_veri, a.uzerine_yaz)
     except YuklemeHatasi as e:

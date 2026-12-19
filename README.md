@@ -31,6 +31,8 @@ docker compose -f docker/docker-compose.yml --env-file .env up -d
 
 Kıyaslama testleri iki sistem için aynı Docker sınırlarıyla çalıştırılır (NFR-33) ve ölçüm sırasında diğer konteyner durdurulur. Geliştirme bilgisayarında Docker Desktop'ın kullanılabilir belleği 7,4 GiB olduğundan NFR-33'teki 8 GB örneği uygulanamadı, iki sisteme de eşit 6 GB verildi. Sınır değişirse kıyaslama raporuna yazılır.
 
+Compose'taki PostgreSQL `127.0.0.1:5433` portunu kullanır; aynı portu kullanan başka bir PostgreSQL (örneğin test için açılan `vtys-test`) ile birlikte çalıştırılamaz, birini durdur.
+
 Sürümler sabittir, `latest` kullanılmaz (NFR-10, NFR-35).
 
 ### PostgreSQL şemasını kurma
@@ -38,9 +40,12 @@ Sürümler sabittir, `latest` kullanılmaz (NFR-10, NFR-35).
 Konteyner boş açılır. Şema, `veritabani/pgvector/` klasöründeki numaralı SQL dosyalarıyla kurulur. Dosyalar numara sırasıyla uygulanmalıdır (001'den başlayarak, klasördeki hepsi). Veritabanı adı `vtys`'dir, 006 numaralı betik bu adı kullanır.
 
 ```
+docker exec vtys_postgres rm -rf /tmp/sql
 docker cp veritabani/pgvector vtys_postgres:/tmp/sql
 docker exec vtys_postgres sh -c 'for f in /tmp/sql/[0-9]*.sql; do echo $f; psql -U postgres -d vtys -v ON_ERROR_STOP=1 -q -f $f || exit 1; done'
 ```
+
+İlk satır eski kopyayı siler: `/tmp/sql` zaten varsa `docker cp` dosyaları `/tmp/sql/pgvector/` altına koyar ve döngü eski kopyayı kurar.
 
 Betikler hata verirse işlem durur. Mevcut verisi olan bir veritabanında kurulum betikleri kontrolsüz yeniden çalıştırılmamalıdır; verili ortamda yalnızca eksik yeni numaralı betik (örneğin yedek aldıktan sonra son eklenen dosya) uygulanır.
 
@@ -121,7 +126,20 @@ python -m veritabani.qdrant.yukle --ekle veri/ice_aktarma/<klasor> --kuru
 python -m veritabani.qdrant.yukle --ekle veri/ice_aktarma/<klasor>
 ```
 
-`--kuru` yalnızca denetler. Klasörde `hazir.txt` (PostgreSQL yazımı onaylandı) yoksa ya da `DOGRULANMADI.txt` varsa yüklenmez. Dosyalardaki i. satır/kayıt aynı görüntüdür; sıra, sayı, alan adları, vektör boyutu/normu denetlenir. Qdrant'ta işlem olmadığı için önce tüm kimlikler koleksiyonda aranır: biri bile varsa hiçbir şey yüklenmez. Yükleme yarıda kesilirse yalnızca bu yüklemede eklenen noktalar silinir. Başarılı olursa klasöre `qdrant_yuklendi.txt` yazılır ve aynı klasör ikinci kez yüklenmez. Qdrant kimliği, ana yüklemeyle aynı `uuid5` kuralıyla üretilir; `genislik`/`yukseklik` yalnızca PostgreSQL'e gider, payload'a yazılmaz.
+`--kuru` yalnızca denetler. Klasörde `hazir.txt` (PostgreSQL yazımı onaylandı) yoksa ya da `DOGRULANMADI.txt` varsa yüklenmez. Dosyalardaki i. satır/kayıt aynı görüntüdür; sıra, sayı, alan adları, vektör boyutu/normu denetlenir. Qdrant'ta işlem olmadığı için önce tüm kimlikler koleksiyonda aranır: biri bile varsa hiçbir şey yüklenmez. Yükleme yarıda kesilirse (hata ya da Ctrl+C) yalnızca bu yüklemede eklenen noktalar silinir. Başarılı olursa klasöre `qdrant_yuklendi.txt` yazılır ve aynı klasör aynı koleksiyona ikinci kez yüklenmez. Qdrant kimliği, ana yüklemeyle aynı `uuid5` kuralıyla üretilir; `genislik`/`yukseklik` yalnızca PostgreSQL'e gider, payload'a yazılmaz.
+
+**Bilinen sınır.** Kimlik denetimi ile yazma arasında başka bir süreç aynı kimliği eklerse `upsert` onu ezer ve geri alma onu siler. Tek operatörlü kurulumda bu pencere bilerek kabul edilmiştir (018'deki gibi); yükleme sırasında aynı koleksiyona başka yükleme yapılmaz.
+
+**Yarım kalan yükleme (tıkanan klasör).** Geri alma da başarısız olursa (bağlantı kopması gibi) noktalar kalır, `qdrant_yuklendi.txt` yazılmaz ve klasör "zaten var" diye reddedilir. Kurtarma:
+
+```
+python -m veritabani.qdrant.yukle --geri-al veri/ice_aktarma/<klasor>            # kaç nokta var, göster
+python -m veritabani.qdrant.yukle --geri-al veri/ice_aktarma/<klasor> --onayla   # sil
+```
+
+Komut yalnızca klasörün kimliklerini siler ve klasör o koleksiyona başarıyla yüklenmişse (`qdrant_yuklendi.txt` o koleksiyonu içeriyorsa) çalışmaz. Noktaların gerçekten yarım kalan yüklemeden geldiğinden eminsen `--onayla` kullan. `--koleksiyon <ad>` ile başka bir hedef seçilebilir.
+
+**Tam yeniden kurulum.** `yukle veri/gercek vakalar_vN` yalnızca ana klasördeki görüntüleri yükler; daha önce içe aktarılmış klasörler yeni koleksiyonda olmaz. Takma ad yeni koleksiyona çevrildikten sonra bu klasörler `--ekle` ile yeniden eklenir (işaret dosyası yalnızca aynı koleksiyona ikinci yüklemeyi engeller; başka koleksiyon için bilgi mesajı yazar).
 
 ### Bağlantı testi
 
@@ -138,7 +156,7 @@ python testler/qdrant_baglanti.py
 python testler/qdrant_depo_test.py
 python testler/anlik_goruntu_test.py
 python testler/yukle_test.py
-python testler/ice_aktarma_test.py
+python testler/qdrant_ice_aktarma_test.py
 python testler/ilk_tercih_test.py
 ```
 

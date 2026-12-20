@@ -130,14 +130,14 @@ python -m veritabani.qdrant.yukle --ekle veri/ice_aktarma/<klasor>
 
 **Bilinen sınır.** Kimlik denetimi ile yazma arasında başka bir süreç aynı kimliği eklerse `upsert` onu ezer ve geri alma onu siler. Tek operatörlü kurulumda bu pencere bilerek kabul edilmiştir (018'deki gibi); yükleme sırasında aynı koleksiyona başka yükleme yapılmaz.
 
-**Yarım kalan yükleme (tıkanan klasör).** Geri alma da başarısız olursa (bağlantı kopması gibi) noktalar kalır, `qdrant_yuklendi.txt` yazılmaz ve klasör "zaten var" diye reddedilir. Kurtarma:
+**Yarım kalan yükleme (tıkanan klasör).** Yükleme başlamadan hemen önce klasöre bir **yükleme kaydı** (`qdrant_yukleniyor.txt`: hedef koleksiyon, nokta sayısı, kimliklerin özeti) yazılır; yükleme başarıyla biterse ya da geri alma başarılı olursa silinir. Geri alma da başarısız olursa (bağlantı kopması gibi) ya da işlem aniden kesilirse noktalar ve kayıt kalır, `qdrant_yuklendi.txt` yazılmaz ve klasör "yarım kalmış yükleme kaydı var" diye reddedilir. Kurtarma:
 
 ```
 python -m veritabani.qdrant.yukle --geri-al veri/ice_aktarma/<klasor>            # kaç nokta var, göster
 python -m veritabani.qdrant.yukle --geri-al veri/ice_aktarma/<klasor> --onayla   # sil
 ```
 
-Komut yalnızca klasörün kimliklerini siler ve klasör o koleksiyona başarıyla yüklenmişse (`qdrant_yuklendi.txt` o koleksiyonu içeriyorsa) çalışmaz. Noktaların gerçekten yarım kalan yüklemeden geldiğinden eminsen `--onayla` kullan. `--koleksiyon <ad>` ile başka bir hedef seçilebilir.
+`--geri-al` **yalnızca yükleme kaydı varsa** çalışır: hiç başlamamış bir yükleme için ya da kimlikler başka yoldan koleksiyona girmişse hiçbir şey silmez ("yükleme kaydı yok"). Kayıttaki koleksiyon adı ve kimlik özeti denetlenir (`--koleksiyon` verilirse kayıtla uyuşmalı, `kimlikler.csv` yükleme başladıktan sonra değişmişse silinmez) ve klasör o koleksiyona başarıyla yüklenmişse (`qdrant_yuklendi.txt`) de çalışmaz. Silme yalnızca klasörün kimliklerini kapsar; kayıt varken hiç nokta kalmamışsa komut yalnızca kaydı temizler.
 
 **Tam yeniden kurulum.** `yukle veri/gercek vakalar_vN` yalnızca ana klasördeki görüntüleri yükler; daha önce içe aktarılmış klasörler yeni koleksiyonda olmaz. Takma ad yeni koleksiyona çevrildikten sonra bu klasörler `--ekle` ile yeniden eklenir (işaret dosyası yalnızca aynı koleksiyona ikinci yüklemeyi engeller; başka koleksiyon için bilgi mesajı yazar).
 

@@ -15,6 +15,7 @@
 #   * Takma ad adimi hata verirse yeni koleksiyon, takma adin nereyi gosterdigi
 #     dogrulanmadan silinmez.
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -248,6 +249,7 @@ def _hatadan_sonra_temizle(c, ad, alias, alias_adimi_basladi):
 HAZIR = "hazir.txt"              # PostgreSQL'e yazma onaylandi ve sayilar dogrulandi
 DOGRULANMADI = "DOGRULANMADI.txt"
 YUKLENDI = "qdrant_yuklendi.txt"
+YUKLENIYOR = "qdrant_yukleniyor.txt"   # yukleme BASLADI isareti (yalniz --geri-al bunu okur)
 # ust_veri.parquet'in 18 sutunu; kayitlar.json bunlari ayni adla tasir
 KAYIT_ALANLARI = ("goruntu_id", "veri_seti", "dosya_yolu", "hasta_id", "lezyon_id", "yas",
                   "cinsiyet_kod", "bolge_kod", "bolge_orijinal", "teshis_kod",
@@ -334,6 +336,41 @@ def _yuklenmis_koleksiyonlar(klasor):
                 if s.startswith("koleksiyon:")]
 
 
+def _idler_ozeti(idler):
+    return hashlib.sha256("\n".join(idler).encode("utf-8")).hexdigest()
+
+
+def _yukleniyor_yaz(klasor, ad, idler, onceki):
+    """Ilk upsert'ten ONCE yazilir: hangi koleksiyona, hangi kimliklerle (ozet) yukleme basladi."""
+    yol = os.path.join(klasor, YUKLENIYOR)
+    with open(yol, "w", encoding="utf-8") as f:
+        f.write(f"koleksiyon: {ad}\nnokta: {len(idler)}\nonceki: {onceki}\n"
+                f"idler_ozeti: {_idler_ozeti(idler)}\n"
+                f"zaman: {datetime.now().isoformat(timespec='seconds')}\n")
+
+
+def _yukleniyor_oku(klasor):
+    yol = os.path.join(klasor, YUKLENIYOR)
+    if not os.path.isfile(yol):
+        return None
+    alanlar = {}
+    with open(yol, encoding="utf-8") as f:
+        for satir in f.read().splitlines():
+            if ":" in satir:
+                k, v = satir.split(":", 1)
+                alanlar[k.strip()] = v.strip()
+    return alanlar
+
+
+def _yukleniyor_sil(klasor):
+    try:
+        os.remove(os.path.join(klasor, YUKLENIYOR))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"UYARI: {YUKLENIYOR} silinemedi ({e}); elle sil.")
+
+
 def _var_olanlar(c, ad, idler, parca=500):
     var = []
     for b in range(0, len(idler), parca):
@@ -347,6 +384,9 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
     ad = _hedef_koleksiyon(c, koleksiyon, alias)
     idler = [str(uuid.uuid5(AD_ALANI, g)) for g in df["goruntu_id"]]
 
+    if os.path.isfile(os.path.join(klasor, YUKLENIYOR)):
+        raise YuklemeHatasi(f"{klasor} icin yarim kalmis bir yukleme kaydi var ({YUKLENIYOR}). "
+                            f"Once temizle: python -m veritabani.qdrant.yukle --geri-al {klasor}")
     onceki_hedefler = _yuklenmis_koleksiyonlar(klasor)
     if ad in onceki_hedefler:
         raise YuklemeHatasi(f"{klasor} daha once {ad} koleksiyonuna yuklenmis ({YUKLENDI} var), "
@@ -371,6 +411,10 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
         return
 
     kayit_listesi = df.to_dict("records")
+    try:
+        _yukleniyor_yaz(klasor, ad, idler, onceki)
+    except OSError as e:
+        raise YuklemeHatasi(f"{YUKLENIYOR} yazilamadi ({e}); yukleme baslatilmadi.") from None
     try:
         t0 = time.perf_counter()
         for b in range(0, len(df), 256):
@@ -397,8 +441,9 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
             kalan = c.count(ad, exact=True).count
             print(f"Bu yuklemede eklenen noktalar silindi; koleksiyonda {kalan} nokta var "
                   f"(baslangic: {onceki}).")
+            _yukleniyor_sil(klasor)
         except BaseException as e2:     # geri alma sirasinda 2. Ctrl+C de kurtarma komutunu gostersin
-            print(f"UYARI: geri alma tamamlanamadi ({str(e2) or type(e2).__name__}). Klasore isaret dosyasi yazilmadi; "
+            print(f"UYARI: geri alma tamamlanamadi ({str(e2) or type(e2).__name__}). {YUKLENDI} yazilmadi, {YUKLENIYOR} duruyor; "
                   f"temizlemek icin: python -m veritabani.qdrant.yukle --geri-al {klasor} "
                   f"--koleksiyon {ad} --onayla")
         raise
@@ -410,31 +455,48 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
     except OSError as e:
         print(f"UYARI: yukleme dogrulandi ama {YUKLENDI} yazilamadi ({e}); "
               "klasoru tekrar yukleme (kimlikler var oldugu icin zaten reddedilir).")
+    _yukleniyor_sil(klasor)
     print(f"Tamam: {len(df)} nokta eklendi, {ad} simdi {sonra} nokta.")
 
 
 def ice_aktarma_geri_al(c, klasor, koleksiyon=None, alias=ALIAS, onayla=False):
-    """Yarim kalmis bir yuklemeden (Ctrl+C, kesinti) kalan noktalari siler. Yalnizca klasor bu
-    koleksiyona BASARIYLA yuklenmemisse (isaret dosyasi o koleksiyonu icermiyorsa) calisir."""
+    """Yarim kalmis --ekle yuklemesinin noktalarini siler. YALNIZCA klasorde yukleme-basladi
+    isareti (qdrant_yukleniyor.txt) varsa ve isaretteki koleksiyon + kimlik ozeti eslesiyorsa
+    calisir; hic baslamamis bir yukleme icin ya da kimlikler baska yoldan gelmisse silmez."""
     yol = os.path.join(klasor, "kimlikler.csv")
     if not os.path.isfile(yol):
         raise YuklemeHatasi(f"{yol} bulunamadi")
     tablo = pd.read_csv(yol)
     if "goruntu_id" not in tablo.columns:
         raise YuklemeHatasi("kimlikler.csv icinde 'goruntu_id' sutunu yok")
-    ad = _hedef_koleksiyon(c, koleksiyon, alias)
+    isaret = _yukleniyor_oku(klasor)
+    if isaret is None:
+        raise YuklemeHatasi(f"{klasor} icin baslamis bir yukleme kaydi yok ({YUKLENIYOR} yok): "
+                            "geri alinacak bir sey yok. Koleksiyondaki noktalara dokunulmadi.")
+    hedef = isaret.get("koleksiyon", "")
+    if koleksiyon and koleksiyon != hedef:
+        raise YuklemeHatasi(f"yukleme kaydi {hedef} koleksiyonu icin; --koleksiyon {koleksiyon} "
+                            "ile uyusmuyor. Dokunulmadi.")
+    ad = _hedef_koleksiyon(c, hedef, alias)
     if ad in _yuklenmis_koleksiyonlar(klasor):
         raise YuklemeHatasi(f"{klasor} {ad} koleksiyonuna basariyla yuklenmis ({YUKLENDI} var); "
                             "geri alma yalnizca yarim kalan yuklemeler icindir.")
     idler = [str(uuid.uuid5(AD_ALANI, str(g))) for g in tablo["goruntu_id"]]
+    if _idler_ozeti(idler) != isaret.get("idler_ozeti"):
+        raise YuklemeHatasi("kimlikler.csv yukleme basladiktan sonra degismis (ozet uyusmuyor); "
+                            "guvenli olmadigi icin silinmedi.")
     var = _var_olanlar(c, ad, idler)
     if not var:
-        print(f"{ad} icinde bu klasorun hicbir noktasi yok; silinecek bir sey yok.")
+        print(f"{ad} icinde bu klasorun hicbir noktasi yok; yukleme kaydi temizleniyor.")
+        if onayla:
+            _yukleniyor_sil(klasor)
+        else:
+            print(f"Kaydi silmek icin --onayla ekle.")
         return
-    print(f"{ad} icinde bu klasorun {len(var)}/{len(idler)} noktasi var.")
+    print(f"{ad} icinde bu klasorun {len(var)}/{len(idler)} noktasi var "
+          f"(yukleme kaydi: {isaret.get('zaman', '?')}).")
     if not onayla:
-        print("Silmek icin --onayla ekle. Yalnizca bu noktalarin yarim kalan yuklemeden "
-              "geldiginden eminsen kullan: ayni kimlikler baska yolla yuklendiyse onlar da silinir.")
+        print("Silmek icin --onayla ekle.")
         return
     onceki = c.count(ad, exact=True).count
     c.delete(ad, points_selector=m.PointIdsList(points=var), wait=True)
@@ -442,6 +504,7 @@ def ice_aktarma_geri_al(c, klasor, koleksiyon=None, alias=ALIAS, onayla=False):
     if sonra != onceki - len(var):
         raise RuntimeError(f"Silme sonrasi nokta sayisi tutmuyor: {sonra}, beklenen "
                            f"{onceki - len(var)}")
+    _yukleniyor_sil(klasor)
     print(f"{len(var)} nokta silindi; {ad} simdi {sonra} nokta. Klasor yeniden yuklenebilir.")
 
 

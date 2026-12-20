@@ -48,11 +48,12 @@ gerceklestirilmistir.
 | 016 | 016_sistem_ayarlari.sql | nehir/vaka-deposu |
 | 017 | 017_davetli_hasta_denetimi.sql | nehir/nihai-entegrasyon |
 | 018 | 018_eposta_gonderim_kosullari.sql | main (PR #21) |
+| 019 | 019_goruntu_dosya_yolu.sql | Nehir - FR-64 |
 
 014-016 betikleri test edilmis ve 16 Aralik 2026 tarihinde
 asil veritabanina kalici olarak uygulanmistir.
 
-001-018 betikleri izole ve bos PostgreSQL ortaminda
+001-019 betikleri izole ve bos PostgreSQL ortaminda
 basariyla test edilmistir.
 
 006 numarali betik vtys veritabani adini kullanir.
@@ -470,10 +471,11 @@ Qdrant sonuc dosyasi gereklidir.
 017 betigi davetli hasta hesabi olusturma denetimini ekler.
 Mevcut fonksiyon imzasi ve erisim yetkileri korunur.
 
-Yeni kurulumlarda 001-018 SQL betikleri sirayla uygulanir.
+Yeni kurulumlarda 001-019 SQL betikleri sirayla uygulanir.
 Mevcut kurulumlarda yedek alindiktan sonra yalnizca eksik
 migration betikleri numara sirasiyla uygulanir.
 018, e-posta gonderim kosullarini denetler ve iptal durumunu ekler.
+019, goruntu tablosunda dosya_yolu benzersizligini saglar.
 
 Birlesik kurulum testi:
 
@@ -481,7 +483,7 @@ Birlesik kurulum testi:
 
 Test ayri bir gecici Docker konteynerinde calisir.
 Gercek vaka veritabanina veri yazmaz.
-Guncel sonuc: 116/116 SQL testi basarili (018 dahil).
+Guncel sonuc: 121/121 SQL testi basarili (019 dahil).
 Migration dosyalari dinamik olarak numara sirasiyla secilir.
 
 FR-49 dogrulama:
@@ -504,3 +506,28 @@ Raporlanan kaynak metadata tutarsizliklari otomatik duzeltilmez.
 
 Yedekler ve veri dosyalari Git deposuna eklenmemeli,
 bulut esitleme klasorlerinde saklanmamalidir.
+
+### 019 dosya yolu benzersizligi
+
+019, public.goruntu tablosuna uq_goruntu_dosya_yolu
+isimli UNIQUE kisitini ekler.
+
+Mevcut kurulumda uygulanmadan once:
+
+1. PostgreSQL yedegi alinmalidir.
+2. Tekrarlanan dosya yollari kontrol edilmelidir.
+3. Yazma islemleri durdurularak migration uygulanmalidir.
+4. Kisitin ve kayit sayilarinin dogrulamasi yapilmalidir.
+
+Kisit ayni dosya yolu metninin farkli goruntu kimlikleriyle
+kaydedilmesini engeller. Dosya icerigi veya fiziksel dosya
+esdegerligi denetimi yapmaz.
+
+Migration bir kez uygulanir. Basarisizlik halinde islem
+geri alinir. Kurulu kisit uzerine tekrar uygulanmaz.
+
+019 regresyon testi:
+
+    veritabani/testler/test_019_goruntu_dosya_yolu.sql
+
+Test yalnizca izole test veritabaninda calistirilmalidir.

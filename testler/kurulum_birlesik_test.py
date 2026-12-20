@@ -534,6 +534,7 @@ def main():
     """) == "0"
 
         print("BASARILI: Gecici KVKK test kayitlari temizlendi")
+        print("REGRESYON BASARILI: test_015_kvkk_erisim.sql")
 
         for ad in (
             "test_007_kullanici_yonetimi.sql",
@@ -609,6 +610,27 @@ def main():
             print(sonuc.stdout.decode("utf-8", errors="replace"))
             print(sonuc.stderr.decode("utf-8", errors="replace"))
 
+            print("REGRESYON BASARILI:", test_yolu.name)
+
+
+        if any(betik[0] == 19 for betik in betikler):
+
+            test_yolu = Path(
+                "veritabani/testler/test_019_goruntu_dosya_yolu.sql"
+            )
+
+            if not test_yolu.is_file():
+                raise RuntimeError("019 migration testi bulunamadi")
+
+            sonuc = calistir(
+                "docker", "exec", "-i", konteyner,
+                "psql", "-U", "postgres", "-d", "vtys",
+                "-v", "ON_ERROR_STOP=1", "-f", "-",
+                veri=test_yolu.read_bytes()
+            )
+
+            print(sonuc.stdout.decode("utf-8", errors="replace"))
+            print(sonuc.stderr.decode("utf-8", errors="replace"))
             print("REGRESYON BASARILI:", test_yolu.name)
 
         print("\nTUM BIRLESIK SQL KURULUM TESTLERI BASARILI")

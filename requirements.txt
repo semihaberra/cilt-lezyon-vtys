@@ -27,6 +27,7 @@ plotly
 Authlib
 bcrypt
 openpyxl
+defusedxml
 python-dotenv
 
 

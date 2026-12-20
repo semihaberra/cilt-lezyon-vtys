@@ -534,6 +534,7 @@ def main():
     """) == "0"
 
         print("BASARILI: Gecici KVKK test kayitlari temizlendi")
+        print("REGRESYON BASARILI: test_015_kvkk_erisim.sql")
 
         for ad in (
             "test_007_kullanici_yonetimi.sql",

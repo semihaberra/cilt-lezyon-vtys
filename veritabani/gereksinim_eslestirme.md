@@ -1,7 +1,7 @@
 # PostgreSQL Gereksinim ve Dosya Eslestirmesi
 
 Hazirlayan: Nehir Mani
-Guncelleme: 17 Aralik 2026
+Guncelleme: 20 Aralik 2026
 
 Durumlar:
 - Hazir: Uygulanmis ve ilgili kontroller yapilmis.
@@ -229,7 +229,8 @@ ekip entegrasyonu ve ortak kabul sonuclari ayri degerlendirilir.
 - 17 tablo ve 20 yabanci anahtar bulunur.
 - 43141 goruntu, 436 kopya ve 86282 vektor korunmustur.
 - Onceki kurulumda 105 SQL, 46 Python ve 7 gercek baglanti kontrolu basarilidir (158/158).
-- 17 Aralik 2026 tarihli guncel birlesik kurulumda 019 dahil 121/121 SQL testi basarilidir.
+- 17 Aralik 2026 tarihli 001-018 birlesik kurulumunda 116/116 SQL testi basarilidir.
+- 18 Aralik 2026 tarihli 001-019 birlesik kurulumunda 121/121 SQL testi basarilidir.
 - 102 holdout deney sonucu IndeksTesti tablosuna aktarilmistir.
 - CLIP tam kopya taramasinda 34 aday cift bulunmustur.
 - Tarama suresi 29.666 saniyedir.
@@ -269,11 +270,11 @@ Ekipce yapilacak arayuz, e-posta ve Qdrant kabul testleri ayri degerlendirilir.
 
 - 001-018 migration betikleri izole ortamda basariyla kuruldu.
 - 018 e-posta gonderim kosullari testi: 7/7.
-- Guncel toplam: 116/116 SQL testi.
+- 001-018 kurulumunun toplami: 116/116 SQL testi.
 - Onceki 109/109 sonucu, 001-017 kurulumuna aittir.
 - Gercek veritabaninda 018'in kalici uygulamasi bu testle dogrulanmamistir.
 
-### 019 dahil birlesik kurulum dogrulamasi
+### 019 dahil birlesik kurulum dogrulamasi (18 Aralik 2026)
 
 - FR-64: goruntu.dosya_yolu icin uq_goruntu_dosya_yolu UNIQUE kisiti.
 - Mevcut 43141 goruntu kaydinin dosya yollari benzersizdir.

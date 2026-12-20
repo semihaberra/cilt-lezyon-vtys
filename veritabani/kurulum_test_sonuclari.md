@@ -396,7 +396,7 @@ Asil vaka veritabanina veri yazilmadi.
 Bu sonuc SQL testlerini kapsar; gercek SMTP ve arayuz
 kabul testleri bu calistirmanin kapsaminda degildir.
 
-## Birlesik kurulum testi - 019 dahil (17 Aralik 2026)
+## Birlesik kurulum testi - 019 dahil (18 Aralik 2026)
 
 Testler izole PostgreSQL konteynerlerinde gerceklestirildi.
 Ana vaka veritabanina yazma yapilmadi.
@@ -452,6 +452,9 @@ hata sonrasinda yeni kayit eklenebildigi dogrulandi.
 Toplam 149 regresyon senaryosu basarilidir.
 019'un 5 SQL testi, 121 SQL testinin icindedir.
 Python testleri izole veritabanina gecici olarak uyarlandi.
-Birlesik test, #31 betiginin 019 eklenmis gecici kopyasiyla yapildi.
+On dogrulama, 17 Aralik'ta #31 betiginin 019 eklenmis gecici kopyasiyla yapildi.
+18 Aralik'ta nehir/dosya-yolu-kisiti dalinda birlesik test tekrar calistirildi.
+015 KVKK erisim testi ayri blokta calistirildi ve 14/14 basarili oldu.
+001-019 kurulumunda toplam 121/121 SQL regresyon testi basarilidir.
 Bu sonuclar gercek veritabanina kalici migration uygulamasini,
 canli SMTP gonderimini veya Qdrant uctan uca aktarimini kapsamaz.

@@ -1,3 +1,7 @@
+-- Yalnizca izole test veritabaninda calistirin.
+-- ALTER TABLE islemi denetim_kaydi tablosunda kilit alir.
+-- Test islemleri ROLLBACK ile geri alinir.
+
 BEGIN;
 
 SET LOCAL plpgsql.check_asserts = on;

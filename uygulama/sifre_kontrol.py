@@ -32,6 +32,8 @@ def sifre_ozetle(sifre):
 
 
 def sifre_dogru_mu(sifre, ozet):
+    if len(sifre.encode("utf-8")) > EN_FAZLA_BAYT:     # bcrypt'e hic gonderilmez (Nehir #34)
+        return False
     try:
         return bcrypt.checkpw(sifre.encode("utf-8"), ozet.encode())
     except (ValueError, TypeError):

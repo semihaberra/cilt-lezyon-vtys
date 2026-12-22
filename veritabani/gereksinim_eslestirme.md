@@ -1,7 +1,7 @@
 # PostgreSQL Gereksinim ve Dosya Eslestirmesi
 
 Hazirlayan: Nehir Mani
-Guncelleme: 17 Aralik 2026
+Guncelleme: 20 Aralik 2026
 
 Durumlar:
 - Hazir: Uygulanmis ve ilgili kontroller yapilmis.
@@ -87,7 +87,7 @@ uretilmemistir.
 - performans_on_deneyleri.md
 - sorgu_plani_incelemeleri.md
 
-Birlesik kurulum: 17 SQL betigi, 17 tablo; 109/109 SQL davranis testi basarili.
+Birlesik kurulum: 19 SQL betigi, 17 tablo; 121/121 SQL davranis testi basarili.
 Veri butunlugu: 20 yabanci anahtar, 0 yetim kayit.
 Vektorler: 86282 kayit, tumu 512 boyutlu.
 Hata yonetimi: onceki 53 kontrol ve guncel Qdrant entegrasyon testleri basarili.
@@ -209,10 +209,13 @@ Ortak RRF, arayuz ve sorgu gecmisi icin kullanilir.
 Qdrant yerlesik RRF, ayri hizli arama yontemidir.
 Yerlesik RRF puani kosinus benzerligi olarak kaydedilmez.
 
-FR-69 icin yapilandirmadan ilk kurulum tercihi ve
-arayuz entegrasyonu ekipce tamamlanacaktir.
+FR-69: Ilk kurulum tercihi PR #5 ile tamamlandi.
+VEKTOR_VERITABANI_ILK_TERCIH degiskeni ve
+ilk_tercih_uygula.py betigi kullanilir.
+016 yetki yapisi korunur.
+Arayuz entegrasyonu ve ortak kabul testi ayrica dogrulanacaktir.
 
-FR-64: Semiha sorumlulugunda.
+FR-64: Semiha sorumlulugunda. PostgreSQL dosya yolu benzersizligi icin 019 migration betigi Nehir tarafindan hazirlandi.
 FR-72: Sevval ve Dilara ile ortak entegrasyon.
 
 Gercek CLIP testi Semiha tarafindan tamamlandi.
@@ -226,7 +229,8 @@ ekip entegrasyonu ve ortak kabul sonuclari ayri degerlendirilir.
 - 17 tablo ve 20 yabanci anahtar bulunur.
 - 43141 goruntu, 436 kopya ve 86282 vektor korunmustur.
 - Onceki kurulumda 105 SQL, 46 Python ve 7 gercek baglanti kontrolu basarilidir (158/158).
-- 17 Aralik 2026 tarihli guncel birlesik kurulumda 109/109 SQL testi basarilidir.
+- 17 Aralik 2026 tarihli 001-018 birlesik kurulumunda 116/116 SQL testi basarilidir.
+- 18 Aralik 2026 tarihli 001-019 birlesik kurulumunda 121/121 SQL testi basarilidir.
 - 102 holdout deney sonucu IndeksTesti tablosuna aktarilmistir.
 - CLIP tam kopya taramasinda 34 aday cift bulunmustur.
 - Tarama suresi 29.666 saniyedir.
@@ -260,3 +264,26 @@ entegrasyonu ayri olarak tamamlanacaktir.
 
 Bu sonuclar PostgreSQL altyapisini kapsar.
 Ekipce yapilacak arayuz, e-posta ve Qdrant kabul testleri ayri degerlendirilir.
+
+
+### 018 dahil birlesik kurulum dogrulamasi
+
+- 001-018 migration betikleri izole ortamda basariyla kuruldu.
+- 018 e-posta gonderim kosullari testi: 7/7.
+- 001-018 kurulumunun toplami: 116/116 SQL testi.
+- Onceki 109/109 sonucu, 001-017 kurulumuna aittir.
+- Gercek veritabaninda 018'in kalici uygulamasi bu testle dogrulanmamistir.
+
+### 019 dahil birlesik kurulum dogrulamasi (18 Aralik 2026)
+
+- FR-64: goruntu.dosya_yolu icin uq_goruntu_dosya_yolu UNIQUE kisiti.
+- Mevcut 43141 goruntu kaydinin dosya yollari benzersizdir.
+- 001-019 migration betikleri izole ortamda basariyla kuruldu.
+- 019 SQL regresyon testi: 5/5.
+- Birlesik SQL regresyon testi: 121/121.
+- PgvectorDeposu regresyon testi: 13/13.
+- Otomatik veri yukleme regresyon testi: 9/9.
+- PR #27 (87a2c00) ile depo seviyesinde ortak test: 6/6.
+- ER diyagraminda dosya yolu UNIQUE kisiti modellendi.
+- Gercek veritabanina 019'un kalici uygulamasi henuz yapilmadi.
+- Qdrant aktarimi ve FR-64 uctan uca kabul testi ayri degerlendirilir.

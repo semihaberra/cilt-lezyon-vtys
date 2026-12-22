@@ -334,12 +334,44 @@ def test_12_kayit_denetimleri():
     print("12 kayit/ozet/koleksiyon denetimleri ve kayit-var-nokta-yok durumu: tamam")
 
 
+def test_13_basari_isareti_yazilamazsa_kayit_korunur():
+    import builtins
+    c = yeni()
+    with tempfile.TemporaryDirectory() as d:
+        klasor_kur(d)
+        gercek_open = builtins.open
+
+        def bozuk_open(dosya, mod="r", *a, **k):
+            if str(dosya).endswith("qdrant_yuklendi.txt") and "a" in mod:
+                raise PermissionError("yazma izni yok")
+            return gercek_open(dosya, mod, *a, **k)
+
+        builtins.open = bozuk_open
+        try:
+            hata_bekle(lambda: y.ice_aktarma_ekle(c, d), "yazilamadi")
+        finally:
+            builtins.open = gercek_open
+        # noktalar yuklendi ve kalir, yukleme kaydi korunur, basari isareti yok
+        assert sayi(c) == 8
+        assert os.path.exists(f"{d}/qdrant_yukleniyor.txt")
+        assert not os.path.exists(f"{d}/qdrant_yuklendi.txt")
+        # yeniden ekleme reddedilir, ama geri alma artik calisir (kurtarma yolu)
+        hata_bekle(lambda: y.ice_aktarma_ekle(c, d), "yarim kalmis")
+        y.ice_aktarma_geri_al(c, d, onayla=True)
+        assert sayi(c) == 3 and not os.path.exists(f"{d}/qdrant_yukleniyor.txt")
+        y.ice_aktarma_ekle(c, d)
+        assert sayi(c) == 8 and os.path.exists(f"{d}/qdrant_yuklendi.txt")
+        assert not os.path.exists(f"{d}/qdrant_yukleniyor.txt")
+    print("13 basari isareti yazilamazsa yukleme kaydi korunur, geri alma calisir: tamam")
+
+
 if __name__ == "__main__":
     for t in (test_1_basarili, test_2_hazir_yok_ve_dogrulanmadi, test_3_var_olan_kimlik_hicbir_sey_yuklemez,
               test_4_kayit_ve_vektor_denetimleri, test_5_yarim_kalirsa_geri_alinir,
               test_6_kuru_ve_hedef_denetimi, test_7_ctrl_c_geri_alir,
               test_8_geri_al_kurtarma_yolu, test_9_yeni_koleksiyona_yeniden_ekleme,
               test_10_geri_alirken_ikinci_ctrl_c,
-              test_11_kaydi_olmayan_yukleme_icin_geri_al_silmez, test_12_kayit_denetimleri):
+              test_11_kaydi_olmayan_yukleme_icin_geri_al_silmez, test_12_kayit_denetimleri,
+              test_13_basari_isareti_yazilamazsa_kayit_korunur):
         t()
     print("TUM TESTLER GECTI")

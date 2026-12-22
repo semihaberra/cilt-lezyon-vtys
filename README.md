@@ -130,7 +130,7 @@ python -m veritabani.qdrant.yukle --ekle veri/ice_aktarma/<klasor>
 
 **Bilinen sınır.** Kimlik denetimi ile yazma arasında başka bir süreç aynı kimliği eklerse `upsert` onu ezer ve geri alma onu siler. Tek operatörlü kurulumda bu pencere bilerek kabul edilmiştir (018'deki gibi); yükleme sırasında aynı koleksiyona başka yükleme yapılmaz.
 
-**Yarım kalan yükleme (tıkanan klasör).** Yükleme başlamadan hemen önce klasöre bir **yükleme kaydı** (`qdrant_yukleniyor.txt`: hedef koleksiyon, nokta sayısı, kimliklerin özeti) yazılır; yükleme başarıyla biterse ya da geri alma başarılı olursa silinir. Geri alma da başarısız olursa (bağlantı kopması gibi) ya da işlem aniden kesilirse noktalar ve kayıt kalır, `qdrant_yuklendi.txt` yazılmaz ve klasör "yarım kalmış yükleme kaydı var" diye reddedilir. Kurtarma:
+**Yarım kalan yükleme (tıkanan klasör).** Yükleme başlamadan hemen önce klasöre bir **yükleme kaydı** (`qdrant_yukleniyor.txt`: hedef koleksiyon, nokta sayısı, kimliklerin özeti) yazılır; yükleme başarıyla biterse ya da geri alma başarılı olursa silinir. Noktalar yüklenip doğrulandıktan sonra `qdrant_yuklendi.txt` yazılamazsa (örneğin klasörde yazma izni yoksa) kayıt **silinmez**, komut hata verir ve noktalar yerinde kalır; mesajdaki `--geri-al` komutuyla geri alınabilir ya da noktalar tutulacaksa `qdrant_yukleniyor.txt` elle silinir. Geri alma da başarısız olursa (bağlantı kopması gibi) ya da işlem aniden kesilirse noktalar ve kayıt kalır, `qdrant_yuklendi.txt` yazılmaz ve klasör "yarım kalmış yükleme kaydı var" diye reddedilir. Kurtarma:
 
 ```
 python -m veritabani.qdrant.yukle --geri-al veri/ice_aktarma/<klasor>            # kaç nokta var, göster

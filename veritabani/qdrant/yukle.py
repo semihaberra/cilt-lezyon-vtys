@@ -453,8 +453,13 @@ def ice_aktarma_ekle(c, klasor, koleksiyon=None, alias=ALIAS, kuru=False):
             f.write(f"koleksiyon: {ad}\nnokta: {len(df)}\nonceki: {onceki}\nsonraki: {sonra}\n"
                     f"zaman: {datetime.now().isoformat(timespec='seconds')}\n\n")
     except OSError as e:
-        print(f"UYARI: yukleme dogrulandi ama {YUKLENDI} yazilamadi ({e}); "
-              "klasoru tekrar yukleme (kimlikler var oldugu icin zaten reddedilir).")
+        # Basari isareti yazilamadiysa yukleme kaydi KORUNUR: iki isaret de olmazsa klasor
+        # ne yeniden yuklenebilir (kimlikler var) ne de geri alinabilir (kayit yok).
+        raise YuklemeHatasi(
+            f"{len(df)} nokta {ad} koleksiyonuna eklendi ve dogrulandi, ama {YUKLENDI} yazilamadi ({e}). "
+            f"{YUKLENIYOR} korunuyor. Klasore yazma iznini duzelt. Yuklemeyi geri almak icin: "
+            f"python -m veritabani.qdrant.yukle --geri-al {klasor} --koleksiyon {ad} --onayla . "
+            f"Noktalari tutacaksan {YUKLENIYOR} dosyasini elle sil.")
     _yukleniyor_sil(klasor)
     print(f"Tamam: {len(df)} nokta eklendi, {ad} simdi {sonra} nokta.")
 

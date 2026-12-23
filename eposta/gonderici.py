@@ -20,6 +20,12 @@ Ortam değişkenleri (.env):
     UYGULAMA_ADRESI          ör. https://lezyon.ornek.edu.tr
                              (http:// yalnızca localhost için kabul edilir)
     SMTP_SUNUCU, SMTP_PORT   isteğe bağlı (varsayılan smtp.gmail.com, 587)
+    SMTP_YEREL               isteğe bağlı; 1 ise TLS ve oturum açma kullanılmaz
+                             (yerel Mailpit için, sunum ve test). YALNIZCA
+                             SMTP_SUNUCU localhost ya da 127.0.0.1 ise geçerlidir;
+                             başka bir sunucuyla birlikte verilirse çalışmayı
+                             reddeder. Bu modda SMTP_SIFRE gerekmez. Ayarsa ya
+                             da 0 ise Gmail yolu değişmez (STARTTLS + giriş).
     POSTGRES_HATA_DSN        isteğe bağlı; hata_yonetimi.hata_kaydet kullanır
 
 Gönderim koşulu (018):
@@ -86,6 +92,9 @@ GONDEREN_ADI = "Cilt Lezyonu Karar Destek Sistemi"
 ISLEM_ADI = "eposta_gonderimi"
 BEKLENEN_ROL = "eposta_gonderici"
 YEREL_ADRESLER = {"localhost", "127.0.0.1", "::1"}
+# SMTP_YEREL=1 yalnızca bu sunucu adlarıyla kabul edilir (TLS'siz, girişsiz
+# bağlantı bu makinenin dışına asla gitmemeli).
+YEREL_SMTP_SUNUCULARI = {"localhost", "127.0.0.1"}
 
 # Bir turda en fazla bu kadar kayıt denenir; her kayıt bir turda en fazla
 # bir kez denenir (başarısız olan sonraki turda yeniden denenir).
@@ -138,6 +147,19 @@ class Ayarlar:
     smtp_sunucu: str
     smtp_port: int
     uygulama_adresi: str
+    smtp_yerel: bool = False
+
+    def __post_init__(self):
+        # Ayarlar doğrudan oluşturulsa da (testler, başka kod) TLS'siz yol
+        # uzak sunucuya açılamasın.
+        if self.smtp_yerel and (
+            self.smtp_sunucu.strip().lower() not in YEREL_SMTP_SUNUCULARI
+        ):
+            raise ValueError(
+                "SMTP_YEREL=1 yalnızca SMTP_SUNUCU localhost ya da 127.0.0.1 "
+                "iken kullanılabilir (TLS ve giriş kapalı olduğu için uzak "
+                "sunucuda kullanılamaz)."
+            )
 
 
 def uygulama_adresini_denetle(adres: str) -> str:
@@ -161,8 +183,19 @@ def uygulama_adresini_denetle(adres: str) -> str:
     )
 
 
+def yerel_modu_oku() -> bool:
+    """SMTP_YEREL: ayarsız ya da 0 -> False, 1 -> True, başka değer hata."""
+    deger = os.getenv("SMTP_YEREL", "").strip()
+    if deger in ("", "0"):
+        return False
+    if deger == "1":
+        return True
+    raise SystemExit("HATA: SMTP_YEREL yalnızca 0 ya da 1 olabilir.")
+
+
 def ayarlari_oku(smtp_gerekli: bool = True) -> Ayarlar:
     eksikler = []
+    yerel = yerel_modu_oku()
 
     def oku(ad, varsayilan=None, zorunlu=True):
         deger = os.getenv(ad, varsayilan)
@@ -173,7 +206,10 @@ def ayarlari_oku(smtp_gerekli: bool = True) -> Ayarlar:
     dsn = oku("POSTGRES_GONDERICI_DSN")
     kullanici = oku("SMTP_KULLANICI", zorunlu=smtp_gerekli)
     # Gmail uygulama şifresi 4'erli gruplar hâlinde gösterilir; boşluklar atılır
-    sifre = oku("SMTP_SIFRE", zorunlu=smtp_gerekli).replace(" ", "")
+    # Yerel modda (Mailpit) giriş yapılmadığı için şifre istenmez
+    sifre = oku(
+        "SMTP_SIFRE", zorunlu=smtp_gerekli and not yerel
+    ).replace(" ", "")
     sunucu = oku("SMTP_SUNUCU", "smtp.gmail.com")
     port_metni = oku("SMTP_PORT", "587")
     adres = oku("UYGULAMA_ADRESI", zorunlu=smtp_gerekli)
@@ -194,7 +230,10 @@ def ayarlari_oku(smtp_gerekli: bool = True) -> Ayarlar:
     except ValueError:
         raise SystemExit("HATA: SMTP_PORT bir sayı olmalı.") from None
 
-    return Ayarlar(dsn, kullanici, sifre, sunucu, port, adres)
+    try:
+        return Ayarlar(dsn, kullanici, sifre, sunucu, port, adres, yerel)
+    except ValueError as hata:
+        raise SystemExit(f"HATA: {hata}") from None
 
 
 # ---------------------------------------------------------------------------
@@ -230,9 +269,12 @@ class SmtpOturumu:
                 self.ayarlar.smtp_port,
                 timeout=20
             )
-            # Sertifika doğrulamalı TLS
-            smtp.starttls(context=ssl.create_default_context())
-            smtp.login(self.ayarlar.smtp_kullanici, self.ayarlar.smtp_sifre)
+            if not self.ayarlar.smtp_yerel:
+                # Sertifika doğrulamalı TLS
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.login(self.ayarlar.smtp_kullanici, self.ayarlar.smtp_sifre)
+            # Yerel mod (yalnızca localhost/127.0.0.1, bkz. Ayarlar): Mailpit
+            # TLS ve giriş istemez.
         except OSError as hata:
             # smtplib.SMTPException de OSError'dan türer
             raise SistemselSmtpHatasi(type(hata).__name__) from hata
@@ -629,6 +671,11 @@ def main(argv=None) -> int:
     )
 
     ayarlar = ayarlari_oku(smtp_gerekli=not args.kuru)
+    if ayarlar.smtp_yerel:
+        logger.info(
+            "Yerel SMTP modu (SMTP_YEREL=1): %s:%s, TLS ve giriş kullanılmıyor",
+            ayarlar.smtp_sunucu, ayarlar.smtp_port
+        )
 
     if not args.surekli:
         try:

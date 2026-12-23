@@ -162,6 +162,44 @@ python testler/ilk_tercih_test.py
 
 Hepsi sahte ya da bellek içi Qdrant/psql ile çalışır, Docker ya da anahtar gerekmez. PostgreSQL testleri için `veritabani/postgresql_kullanim_rehberi.md` bölüm 11'e bakın.
 
+### E-posta göndericisi ve yerel Mailpit (sunum ve test)
+
+E-posta kuyruğu `python -m eposta.gonderici` ile gönderilir (`--kuru` yalnızca listeler, `--surekli` döngüde çalışır). Gerçek kullanımda Gmail SMTP'si (STARTTLS + uygulama şifresi) kullanılır. **Gerçek Gmail gönderimi geliştirme ortamında doğrulanamadı**: bağlantı ve TLS kuruluyor, oturum açma adımında sunucu bağlantıyı kapatıyor. Sunum ve testte e-postanın üretim yolunu (kuyruk, davet bağlantısı, iletinin içeriği) göstermek için gerçek e-posta yerine yerel **Mailpit** kullanılır; Mailpit iletileri hiçbir yere göndermez, yalnızca kendi arayüzünde gösterir.
+
+1. Mailpit'i başlat. Portlar yalnızca bu bilgisayara açılır (`127.0.0.1`), ağdan erişilemez:
+
+```
+docker run -d --name vtys_mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit:v1.35.1
+```
+
+SMTP portu 1025, web arayüzü 8025'tir. Sürüm sabittir (NFR-10): `v1.35.1` ile denendi, `latest` kullanılmaz. Çalışan sürümü `docker exec vtys_mailpit /mailpit version` ile doğrulayabilirsin.
+
+2. `.env` dosyasına şunları yaz (`SMTP_SIFRE` gerekmez, `SMTP_KULLANICI` yalnızca "Kimden" adresidir, herhangi bir adres olabilir):
+
+```
+SMTP_YEREL=1
+SMTP_SUNUCU=127.0.0.1
+SMTP_PORT=1025
+SMTP_KULLANICI=bildirim@ornek.invalid
+UYGULAMA_ADRESI=http://localhost:8501
+```
+
+3. Bekleyenleri listele, sonra gönder; iletileri http://127.0.0.1:8025 adresinde gör:
+
+```
+python -m eposta.gonderici --kuru
+python -m eposta.gonderici
+```
+
+Kurallar:
+
+- `SMTP_YEREL=1` yalnızca `SMTP_SUNUCU` `localhost` ya da `127.0.0.1` iken geçerlidir. Başka bir sunucuyla (örneğin `smtp.gmail.com`, ya da `SMTP_SUNUCU` hiç verilmeden) kullanılırsa gönderici hata verip çalışmayı reddeder. Bu modda TLS ve oturum açma yapılmaz.
+- `SMTP_YEREL` ayarsız ya da `0` ise hiçbir şey değişmez: Gmail yolu eskisi gibi STARTTLS (sertifika doğrulamalı) ve oturum açmayla çalışır. `0` ve `1` dışındaki değer hata verir.
+- Yalnızca **sentetik** hasta ve hekim verisiyle dene (örneğin `@ornek.invalid` adresleri); gerçek kişi bilgisi kullanma. Davet iletileri tek kullanımlık anahtar içerir, işin bitince test kayıtlarını sil.
+- Bitince: `docker rm -f vtys_mailpit` (iletiler konteynerle birlikte gider) ve `.env`'deki `SMTP_YEREL` satırını kaldır ya da `0` yap.
+
+Birim testleri (`python -m pytest testler/eposta_gonderici_test.py -v`) yerel moddaki ayar denetimlerini ve `starttls`/`login` çağrılarının yalnızca Gmail yolunda yapıldığını sahte SMTP ile sınar; veritabanı testleri `.env`'de DSN yoksa atlanır.
+
 ### Durdurma
 
 - Durdur (veri kalır): `docker compose -f docker/docker-compose.yml --env-file .env down`

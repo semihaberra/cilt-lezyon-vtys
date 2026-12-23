@@ -285,6 +285,179 @@ def test_gecici_ve_kalici_smtp_kodlari():
 
 
 # ---------------------------------------------------------------------------
+# Yerel SMTP modu (Mailpit): SMTP_YEREL=1 yalnızca localhost / 127.0.0.1
+# ---------------------------------------------------------------------------
+
+SMTP_ORTAM_ADLARI = (
+    "POSTGRES_GONDERICI_DSN", "SMTP_KULLANICI", "SMTP_SIFRE", "SMTP_SUNUCU",
+    "SMTP_PORT", "SMTP_YEREL", "UYGULAMA_ADRESI",
+)
+
+
+def ortam_kur(monkeypatch, **degerler):
+    """Gerçek .env'deki değerler testi etkilemesin: hepsi silinir, yalnızca
+    verilenler ayarlanır."""
+    for ad in SMTP_ORTAM_ADLARI:
+        monkeypatch.delenv(ad, raising=False)
+    taban = {
+        "POSTGRES_GONDERICI_DSN": "postgresql://x@127.0.0.1:5433/vtys",
+        "SMTP_KULLANICI": "gonderen@ornek.invalid",
+        "UYGULAMA_ADRESI": "http://localhost:8501",
+    }
+    taban.update(degerler)
+    for ad, deger in taban.items():
+        if deger is not None:
+            monkeypatch.setenv(ad, deger)
+
+
+def yerel_ayar(**degisen):
+    ayar = dict(
+        dsn="postgresql://x@127.0.0.1:5433/vtys",
+        smtp_kullanici="gonderen@ornek.invalid",
+        smtp_sifre="",
+        smtp_sunucu="127.0.0.1",
+        smtp_port=1025,
+        uygulama_adresi="http://localhost:8501",
+        smtp_yerel=True,
+    )
+    ayar.update(degisen)
+    return g.Ayarlar(**ayar)
+
+
+class SahteSmtpLib:
+    """smtplib.SMTP yerine geçer; hangi çağrıların yapıldığını kaydeder."""
+
+    cagrilar = []
+
+    def __init__(self, sunucu, port, timeout=None):
+        type(self).cagrilar.append(("baglan", sunucu, port))
+
+    def starttls(self, context=None):
+        type(self).cagrilar.append(("starttls",))
+
+    def login(self, kullanici, sifre):
+        type(self).cagrilar.append(("login", kullanici, sifre))
+
+    def send_message(self, ileti):
+        type(self).cagrilar.append(("gonder", ileti["To"]))
+        return {}
+
+    def quit(self):
+        type(self).cagrilar.append(("quit",))
+
+
+@pytest.fixture
+def sahte_smtplib(monkeypatch):
+    SahteSmtpLib.cagrilar = []
+    monkeypatch.setattr(g.smtplib, "SMTP", SahteSmtpLib)
+    return SahteSmtpLib.cagrilar
+
+
+@pytest.mark.parametrize("sunucu", ["127.0.0.1", "localhost", "LOCALHOST"])
+def test_yerel_mod_localhost_ile_kabul_edilir_ve_sifre_istenmez(monkeypatch, sunucu):
+    ortam_kur(monkeypatch, SMTP_YEREL="1", SMTP_SUNUCU=sunucu, SMTP_PORT="1025")
+
+    ayar = g.ayarlari_oku()
+
+    assert ayar.smtp_yerel is True
+    assert ayar.smtp_port == 1025
+    assert ayar.smtp_sifre == ""
+
+
+@pytest.mark.parametrize("sunucu", [
+    None,                      # SMTP_SUNUCU yok: varsayılan smtp.gmail.com
+    "smtp.gmail.com",
+    "mail.ornek.edu.tr",
+    "127.0.0.1.ornek.com",     # öneki yerel gibi görünen uzak ad
+    "localhost.ornek.com",
+    "0.0.0.0",
+    "::1",
+    "192.168.1.20",
+])
+def test_yerel_mod_uzak_sunucuda_hata_verir(monkeypatch, sunucu):
+    ortam_kur(monkeypatch, SMTP_YEREL="1", SMTP_SUNUCU=sunucu, SMTP_SIFRE="x")
+
+    with pytest.raises(SystemExit) as hata:
+        g.ayarlari_oku()
+
+    assert "SMTP_YEREL" in str(hata.value)
+
+
+def test_yerel_mod_uzak_sunucuda_kuru_modda_da_hata_verir(monkeypatch):
+    ortam_kur(monkeypatch, SMTP_YEREL="1", SMTP_SUNUCU="smtp.gmail.com")
+
+    with pytest.raises(SystemExit):
+        g.ayarlari_oku(smtp_gerekli=False)
+
+
+@pytest.mark.parametrize("deger", ["evet", "2", "true", "-1", "1 0"])
+def test_yerel_mod_gecersiz_deger_hata_verir(monkeypatch, deger):
+    ortam_kur(monkeypatch, SMTP_YEREL=deger, SMTP_SUNUCU="127.0.0.1")
+
+    with pytest.raises(SystemExit):
+        g.ayarlari_oku()
+
+
+@pytest.mark.parametrize("deger", [None, "", "0"])
+def test_yerel_mod_kapaliyken_gmail_ayarlari_degismez(monkeypatch, deger):
+    ortam_kur(monkeypatch, SMTP_YEREL=deger, SMTP_SIFRE="abcd efgh ijkl mnop")
+
+    ayar = g.ayarlari_oku()
+
+    assert ayar.smtp_yerel is False
+    assert ayar.smtp_sunucu == "smtp.gmail.com"
+    assert ayar.smtp_port == 587
+    assert ayar.smtp_sifre == "abcdefghijklmnop"
+
+
+def test_yerel_mod_kapaliyken_sifre_hala_zorunlu(monkeypatch):
+    ortam_kur(monkeypatch)  # SMTP_SIFRE yok, SMTP_YEREL yok
+
+    with pytest.raises(SystemExit) as hata:
+        g.ayarlari_oku()
+
+    assert "SMTP_SIFRE" in str(hata.value)
+
+
+def test_yerel_mod_ayarlar_dogrudan_olusturulsa_da_uzak_sunucuyu_reddeder():
+    with pytest.raises(ValueError):
+        yerel_ayar(smtp_sunucu="smtp.gmail.com", smtp_port=587)
+
+
+def test_yerel_modda_starttls_ve_giris_yapilmaz(sahte_smtplib):
+    ayar = yerel_ayar()
+    ileti = g.ileti_olustur(ayar, "hasta@ornek.invalid", "konu", "govde")
+
+    with g.SmtpOturumu(ayar) as oturum:
+        oturum.gonder(ileti)
+
+    assert sahte_smtplib == [
+        ("baglan", "127.0.0.1", 1025),
+        ("gonder", "hasta@ornek.invalid"),
+        ("quit",),
+    ]
+
+
+def test_gmail_yolunda_starttls_ve_giris_sirayla_yapilir(sahte_smtplib):
+    ayar = yerel_ayar(
+        smtp_sunucu="smtp.gmail.com", smtp_port=587,
+        smtp_sifre="uygulama-sifresi", smtp_yerel=False,
+    )
+    ileti = g.ileti_olustur(ayar, "hasta@ornek.invalid", "konu", "govde")
+
+    with g.SmtpOturumu(ayar) as oturum:
+        oturum.gonder(ileti)
+
+    assert sahte_smtplib == [
+        ("baglan", "smtp.gmail.com", 587),
+        ("starttls",),
+        ("login", "gonderen@ornek.invalid", "uygulama-sifresi"),
+        ("gonder", "hasta@ornek.invalid"),
+        ("quit",),
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Test verisi korumasının testi
 # ---------------------------------------------------------------------------
 

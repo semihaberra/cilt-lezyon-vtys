@@ -169,10 +169,10 @@ E-posta kuyruğu `python -m eposta.gonderici` ile gönderilir (`--kuru` yalnızc
 1. Mailpit'i başlat. Portlar yalnızca bu bilgisayara açılır (`127.0.0.1`), ağdan erişilemez:
 
 ```
-docker run -d --name vtys_mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit
+docker run -d --name vtys_mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit:v1.35.1
 ```
 
-SMTP portu 1025, web arayüzü 8025'tir. Etiket verilmezse en son sürüm iner; sürüm sabitliği (NFR-10) için `docker image ls axllent/mailpit` ile inen sürümü öğrenip komutta `axllent/mailpit:<sürüm>` biçiminde kullan.
+SMTP portu 1025, web arayüzü 8025'tir. Sürüm sabittir (NFR-10): `v1.35.1` ile denendi, `latest` kullanılmaz. Çalışan sürümü `docker exec vtys_mailpit /mailpit version` ile doğrulayabilirsin.
 
 2. `.env` dosyasına şunları yaz (`SMTP_SIFRE` gerekmez, `SMTP_KULLANICI` yalnızca "Kimden" adresidir, herhangi bir adres olabilir):
 
